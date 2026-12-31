@@ -2,6 +2,14 @@
 
 ## Unreleased
 ### What's new for you
+- Tests no longer take you out of a game: while a game is open, tests that open windows wait. The AI agent gets their names, keeps them as unfinished work and runs them after you close the game.
+- While a game is open the other tests use only a quarter of the processor and make no sound; both come back when the game closes.
+- The test window leaves the screen your game is on and returns to its place afterwards.
+- The test window has a real title bar with the title in the middle. Grab it anywhere to move the window.
+- The test window shows how much time is left, and the bar moves for every project (it stood at 0% until the end in some).
+- Fixed: the test window showed "0 passed" for projects with other kinds of tests.
+- A failed test run stays on screen as a thin red strip until you click it.
+- Fixed: the last message of the test window ("all passed", "some tests failed") was replaced by a short word at once.
 - Fixed: a release that fails no longer erases work you saved while it was running.
 - Fixed: a release counts as sent when it did arrive on GitHub, even if the connection broke at the end.
 - Builds start the shared test and leak tools only when no other account on the PC can change them.
@@ -36,6 +44,9 @@
 - Logs and test reports (TRX, `.log`) that name your PC, user or folders are one row per project instead of three
   rows per file, and the fix deletes them (they are rebuilt next run) instead of moving them to the vault.
 ### Technical
+- test-gate: `GameWatch` finds games by process name, by game folder with a visible window, and by `%LOCALAPPDATA%\TestGate\games.txt`; checks take `"windows": { what, only, skip }` in `build/app.json`, run as separate last parts, and are killed and left out when a game starts; `not-run.json`, exit 6, `test-gate left`, `status` shows leftovers. A `FOCUS` line names a test program that took the foreground.
+- test-gate: `History` (`history.json` per project: seconds and count of each check) drives percent and time left; job affinity is limited during a game; `OutputParser` reads Microsoft.Testing.Platform summaries, `ok`/`FAIL` lines and per-file totals; the host no longer inherits the caller's output handles, so the failure strip does not keep a pipe open; a finished host no longer writes into the next run's log.
+- RepoBuild: test-gate exit 6 is a warning in a dev build and stops a release.
 - `Sync-Projects.ps1`: `"sharedRules": false` in `build/app.json` keeps the `AGENTS.md` text and the three `developer_tools` commands of a project (Agents_to_Tabs has stricter ones); the build tool and hooks are still copied.
 - RepoBuild, taken over from Agents_to_Tabs: `Release.Undo` uses `git reset --keep` or restores only the stamped files; `CommitVersion` runs inside the undo block; `Release.Push` accepts a push whose tag is on GitHub; `TestGate.Find` no longer searches other folders of the drive; `LeakScan.OpenToEveryone` guards `ai-sanitize.exe` and `test-gate.exe`; `Program.TextHit` skips chance matches in binary data. Tests: `RepoBuildTests`.
 - `Bootstrap.ps1`: `Get-PinnedSdk` uses exactly the SDK of `global.json`, but only with `rollForward: disable`; other projects keep taking newer versions. `Folder-Access.ps1` (named by the message of `LeakScan` and `TestGate`) is in the master and `Sync-Projects.ps1` copies it. Tests: `BootstrapTests`.

@@ -23,7 +23,10 @@ try
         case "host":
         {
             var root = Path.GetFullPath(args[1]);
-            var host = new Host(root, Checks.Load(root, args.Length > 2 ? args[2] : "dev"));
+            var how = args.Length > 2 ? args[2] : "dev";
+            var left = how == "left";
+            if (left) how = Gate.NotRun(root)?.Mode ?? "dev";
+            var host = new Host(root, Checks.Parts(Checks.Load(root, how), left), how);
             OverlayApp.Host = host;
             AppBuilder.Configure<OverlayApp>().UsePlatformDetect().WithInterFont().StartWithClassicDesktopLifetime([]);
             return OverlayApp.Result;
@@ -34,6 +37,8 @@ try
             Checks.Load(root, mode);
             return new Follower(root, Console.Out, limit, forever || human).Run(mode, human);
         }
+        case "left":
+            return new Follower(Root(1), Console.Out, limit, forever || human).Run("left", human);
         case "wait":
             return new Follower(Root(1), Console.Out, limit, true).Wait();
         case "status":
@@ -50,12 +55,16 @@ try
 
                   test-gate [run] [folder]   run the checks (dev mode), follow them for up to 8 minutes
                   test-gate wait [folder]    keep following a run that is still going or paused
-                  test-gate status           is Stop or Pause active? which runs are going?
+                  test-gate left [folder]    wait until the game is closed, then run only the tests that were left out because of it
+                  test-gate status           is Stop or Pause active? are tests left over? is a game open? which runs are going?
                   test-gate allow            clear Stop and Pause (only when the user says so)
                   --release                  run the checks of a release build    --forever   follow without the 8-minute limit
 
                 Exit codes: 0 passed | 1 tests failed | 2 error | 4 STOPPED by the user: no tests this session, remind the user at the end
                             5 paused by the user or still running: work on, then run "test-gate wait"
+                            6 the rest passed, but tests that open windows were NOT run because a game is open: run "test-gate left" later
+                While a game is open: tests that open windows wait, the others use a quarter of the processor and make no sound.
+                Games are found by themselves. Add or exclude one (a line "name" or "-name") in %LOCALAPPDATA%\TestGate\games.txt
                 """);
             return command is "help" or "--help" or "-h" or "/?" ? 0 : Exit.Error;
     }

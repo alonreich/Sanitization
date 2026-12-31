@@ -8,6 +8,7 @@ internal static partial class Native
     private const int JobObjectExtendedLimitInformation = 9;
     private const uint KillOnJobClose = 0x2000;
     private const uint LimitPriorityClass = 0x20;
+    private const uint LimitAffinity = 0x10;
     private const uint BelowNormalPriority = 0x4000;
     private const int GwlExStyle = -20;
     private const long WsExNoActivate = 0x08000000;
@@ -70,6 +71,40 @@ internal static partial class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool CloseHandle(nint handle);
 
+    [LibraryImport("kernel32.dll")]
+    private static partial nint GetCurrentProcess();
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetProcessAffinityMask(nint process, out nuint own, out nuint system);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool QueryFullProcessImageName(nint process, uint flags, char* name, ref uint size);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial nint GetStdHandle(int which);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetHandleInformation(nint handle, uint mask, uint flags);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Box
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetWindowRect(nint hwnd, out Box box);
+
     [LibraryImport("ntdll.dll")]
     private static partial int NtSuspendProcess(nint process);
 
@@ -86,9 +121,66 @@ internal static partial class Native
     {
         var job = CreateJobObject(0, null);
         if (job == 0) return 0;
-        var info = new ExtendedLimit { Basic = new BasicLimit { LimitFlags = KillOnJobClose | LimitPriorityClass, PriorityClass = BelowNormalPriority } };
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, (uint)sizeof(ExtendedLimit));
+        SetCores(job, false);
         return job;
+    }
+
+    public static ulong QuietCores(ulong all)
+    {
+        var count = System.Numerics.BitOperations.PopCount(all);
+        var keep = Math.Max(2, count / 4);
+        for (var bit = 0; bit < 64 && count > keep; bit++)
+        {
+            if ((all & (1UL << bit)) == 0) continue;
+            all &= ~(1UL << bit);
+            count--;
+        }
+        return all;
+    }
+
+    public static unsafe bool SetCores(nint job, bool few)
+    {
+        if (job == 0) return false;
+        var info = new ExtendedLimit { Basic = new BasicLimit { LimitFlags = KillOnJobClose | LimitPriorityClass, PriorityClass = BelowNormalPriority } };
+        if (GetProcessAffinityMask(GetCurrentProcess(), out var own, out _) && own != 0)
+        {
+            info.Basic.LimitFlags |= LimitAffinity;
+            info.Basic.Affinity = few ? (nuint)QuietCores(own) : own;
+        }
+        return SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, (uint)sizeof(ExtendedLimit));
+    }
+
+    public static unsafe string? ProcessPath(int pid)
+    {
+        var handle = OpenProcess(0x1000, false, (uint)pid);
+        if (handle == 0) return null;
+        try
+        {
+            var buffer = stackalloc char[1024];
+            uint size = 1024;
+            return QueryFullProcessImageName(handle, 0, buffer, ref size) ? new string(buffer, 0, (int)size) : null;
+        }
+        finally { CloseHandle(handle); }
+    }
+
+    public static uint FocusedProcess()
+    {
+        var window = GetForegroundWindow();
+        if (window == 0) return 0;
+        GetWindowThreadProcessId(window, out var pid);
+        return pid;
+    }
+
+    public static (int X, int Y)? Middle(nint window) =>
+        window != 0 && GetWindowRect(window, out var b) && b.Right > b.Left && b.Bottom > b.Top ? ((b.Left + b.Right) / 2, (b.Top + b.Bottom) / 2) : null;
+
+    public static void KeepOutputToMyself()
+    {
+        foreach (var which in (int[])[-10, -11, -12])
+        {
+            var handle = GetStdHandle(which);
+            if (handle is not 0 and not -1) SetHandleInformation(handle, 1, 0);
+        }
     }
 
     public static void Assign(nint job, nint process)

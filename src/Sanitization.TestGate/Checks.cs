@@ -3,7 +3,25 @@ using System.Text.RegularExpressions;
 
 namespace Sanitization.TestGate;
 
-public sealed record Check(string Title, List<string> Run)
+public sealed record WindowTests(string What, List<string> Only, List<string> Skip);
+
+public sealed record Part(Check Check, bool OpensWindows, List<string> Extra)
+{
+    public string Title => OpensWindows && Extra.Count > 0 ? Check.Title + " (tests that open windows)" : Check.Title;
+
+    public List<string> Command
+    {
+        get
+        {
+            var run = new List<string>(Check.Run);
+            var at = run.IndexOf("--");
+            run.InsertRange(at < 0 ? run.Count : at, Extra);
+            return run;
+        }
+    }
+}
+
+public sealed record Check(string Title, List<string> Run, WindowTests? Windows = null)
 {
     public bool IsDotnetTest => Run.Count >= 2 && Run[0].Equals("dotnet", StringComparison.OrdinalIgnoreCase) && Run[1].Equals("test", StringComparison.OrdinalIgnoreCase)
         && !Run.Any(a => a is "--project" or "--solution" or "--test-modules");
@@ -12,6 +30,30 @@ public sealed record Check(string Title, List<string> Run)
 public static class Checks
 {
     public static string ConfigPath(string root) => Path.Combine(root, "build", "app.json");
+
+    public static List<Part> Parts(IEnumerable<Check> checks, bool onlyWindows)
+    {
+        var first = new List<Part>();
+        var last = new List<Part>();
+        foreach (var c in checks)
+        {
+            if (c.Windows is not { } w) { first.Add(new Part(c, false, [])); continue; }
+            if (w.Only.Count > 0) first.Add(new Part(c, false, w.Skip));
+            last.Add(new Part(c, true, w.Only));
+        }
+        return onlyWindows ? last : [.. first, .. last];
+    }
+
+    private static List<string> Strings(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().Select(a => a.GetString() ?? "").ToList() : [];
+
+    private static WindowTests? Windows(JsonElement check, string title)
+    {
+        if (!check.TryGetProperty("windows", out var w) || w.ValueKind != JsonValueKind.Object) return null;
+        var (only, skip) = (Strings(w, "only"), Strings(w, "skip"));
+        if ((only.Count > 0) != (skip.Count > 0)) throw new InvalidOperationException($"build\\app.json, check \"{title}\": \"windows\" needs both \"only\" and \"skip\", or neither when the whole check opens windows");
+        return new WindowTests(w.TryGetProperty("what", out var t) ? t.GetString() ?? title : title, only, skip);
+    }
 
     public static List<Check> Load(string root, string mode)
     {
@@ -26,7 +68,7 @@ public static class Checks
             var applies = when switch { "dev" => mode == "dev", "release" => mode == "release", "devrun" or "ci" => false, _ => true };
             if (!applies || !c.TryGetProperty("run", out var run)) continue;
             var title = c.TryGetProperty("title", out var t) ? t.GetString() ?? "Check" : "Check";
-            list.Add(new Check(title, run.EnumerateArray().Select(a => (a.GetString() ?? "").Replace("{repo}", root, StringComparison.Ordinal).Replace("{version}", "0.0.1", StringComparison.Ordinal)).ToList()));
+            list.Add(new Check(title, run.EnumerateArray().Select(a => (a.GetString() ?? "").Replace("{repo}", root, StringComparison.Ordinal).Replace("{version}", "0.0.1", StringComparison.Ordinal)).ToList(), Windows(c, title)));
         }
         return list;
     }
@@ -58,6 +100,45 @@ public sealed partial class OutputParser
 
     [GeneratedRegex(@"^\s*[✖✗×]\s+(.*?)(\s+\(\d.*\))?$")]
     private static partial Regex NodeFail();
+
+    [GeneratedRegex(@"^(ok|FAIL)\s+(\S.*)$")]
+    private static partial Regex Plain();
+
+    [GeneratedRegex(@"^(?:PASS|FAIL)\s+(\S+)\s+(\d+) passed(?:, (\d+) failed)?")]
+    private static partial Regex PerFile();
+
+    [GeneratedRegex(@"^(failed|skipped) ([\w+`]+(?:\.[\w+`]+)+(?:\(.*\))?)(\s+\(\d.*\))?$")]
+    private static partial Regex Platform();
+
+    [GeneratedRegex(@"^\s+(failed|succeeded|skipped): (\d+)$")]
+    private static partial Regex PlatformSummary();
+
+    private bool _summary;
+    private int _platformFailed;
+    private int _platformSkipped;
+
+    private bool FeedPlatform(string line, ref string? important)
+    {
+        if (line.StartsWith("Test run summary:", StringComparison.Ordinal)) { _summary = true; return false; }
+        Match m;
+        if (_summary && (m = PlatformSummary().Match(line)).Success)
+        {
+            var n = int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+            switch (m.Groups[1].Value)
+            {
+                case "succeeded": Passed += n; break;
+                case "failed": Failed += Math.Max(0, n - _platformFailed); _platformFailed = 0; break;
+                default: Skipped += Math.Max(0, n - _platformSkipped); _platformSkipped = 0; _summary = false; break;
+            }
+            return true;
+        }
+        if (!(m = Platform().Match(line)).Success) return false;
+        var name = m.Groups[2].Value;
+        Current = Group(name);
+        if (m.Groups[1].Value == "failed") { _platformFailed++; return Count("Failed", name, ref important); }
+        _platformSkipped++;
+        return Count("Skipped", name, ref important);
+    }
 
     public bool Feed(string line, out string? important)
     {
@@ -91,6 +172,18 @@ public sealed partial class OutputParser
         }
         if ((m = NodeOk().Match(line)).Success) { Current = m.Groups[1].Value; return Count("Passed", m.Groups[1].Value, ref important); }
         if ((m = NodeFail().Match(line)).Success) { Current = m.Groups[1].Value; return Count("Failed", m.Groups[1].Value, ref important); }
+        if ((m = PerFile().Match(line)).Success)
+        {
+            Current = m.Groups[1].Value;
+            Passed += int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+            if (line.StartsWith("PASS", StringComparison.Ordinal)) return true;
+            var failed = m.Groups[3].Success ? int.Parse(m.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture) : 1;
+            Count("Failed", Current, ref important);
+            Failed += Math.Max(0, failed - 1);
+            return true;
+        }
+        if ((m = Plain().Match(line)).Success) { Current = m.Groups[2].Value; return Count(m.Groups[1].Value == "ok" ? "Passed" : "Failed", m.Groups[2].Value, ref important); }
+        if (FeedPlatform(line, ref important)) return true;
         if (_detail >= 0 && _detail < 12 && line.Trim().Length > 0)
         {
             _detail++;
@@ -122,6 +215,11 @@ public sealed partial class OutputParser
         var dot = plain.LastIndexOf('.');
         return dot > 0 ? plain[..dot] : plain;
     }
+
+    public static List<string> ListedNames(IEnumerable<string> listOutput) =>
+        listOutput.Where(l => l.StartsWith("  ", StringComparison.Ordinal)).Select(l => l.Trim())
+            .Where(l => l.Length > 0 && !l.Contains(" -> ", StringComparison.Ordinal) && !l.Contains('\\') && !l.Contains(": ", StringComparison.Ordinal) && (char.IsLetter(l[0]) || l[0] == '_') && !l.EndsWith("(s)", StringComparison.Ordinal))
+            .Distinct().ToList();
 
     public static int CountListed(IEnumerable<string> listOutput)
     {

@@ -42,6 +42,10 @@ public sealed class TestGateTests : IDisposable
     [InlineData("not ok 3 - opens the popup", 0, 1, 0, "opens the popup")]
     [InlineData("ok 4 - later # SKIP no browser", 0, 0, 1, "later")]
     [InlineData("✔ adds numbers (1.2ms)", 1, 0, 0, "adds numbers")]
+    [InlineData("ok   gate: one trace at a time", 1, 0, 0, "gate: one trace at a time")]
+    [InlineData("FAIL gate: cool-down", 0, 1, 0, "gate: cool-down")]
+    [InlineData("PASS  background.test.js  96 passed, 0 expected failures (known defects)  -> logs/background.test.log", 96, 0, 0, "background.test.js")]
+    [InlineData("FAIL  popup.test.js  14 passed, 2 failed  -> logs/popup.test.log", 14, 2, 0, "popup.test.js")]
     public void Every_common_test_runner_is_understood(string line, int passed, int failed, int skipped, string current)
     {
         var p = new OutputParser();
@@ -214,4 +218,133 @@ public sealed class TestGateTests : IDisposable
         Assert.Equal(0, TestAudio.Apply([], 50, false));
         Assert.Equal(0, TestAudio.Apply([uint.MaxValue - 7], 50, true));
     }
+
+    [Fact]
+    public void The_newer_dotnet_test_runner_is_counted_from_its_summary_without_counting_a_failure_twice()
+    {
+        var p = new OutputParser();
+        foreach (var line in (string[])["skipped A.B.Later", "failed A.B.Breaks (12ms)", "C:\\x\\A.dll (net10.0|x64) failed with 1 error(s) (3s)", "Test run summary: Failed!", "  total: 921", "  failed: 1", "  succeeded: 919", "  skipped: 1", "  duration: 1m 58s 349ms"]) p.Feed(line, out _);
+        Assert.Equal((919, 1, 1), (p.Passed, p.Failed, p.Skipped));
+        Assert.Equal(["A.B.Breaks"], p.Failures);
+    }
+
+    [Fact]
+    public void Test_names_are_read_from_both_kinds_of_test_list()
+    {
+        Assert.Equal(["Opens_a_window", "A.B.Other"], OutputParser.ListedNames(["  App -> C:\\x\\App.dll", "Test run for C:\\x\\App.dll", "The following Tests are available:", "    Opens_a_window", "  A.B.Other", "    0 Warning(s)", "", "Discovered 1 tests."]));
+    }
+
+    private static Check Mixed => new("Unit", ["dotnet", "test", "x.csproj"], new WindowTests("real windows", ["--filter", "TestCategory=OpensWindow"], ["--filter", "TestCategory!=OpensWindow"]));
+
+    [Fact]
+    public void Tests_that_open_windows_run_last_and_apart_from_the_others()
+    {
+        var whole = new Check("Desktop", ["x"], new WindowTests("everything", [], []));
+        var parts = Checks.Parts([Mixed, whole, new Check("Plain", ["y"])], onlyWindows: false);
+        Assert.Equal(["Unit", "Plain", "Unit (tests that open windows)", "Desktop"], parts.Select(p => p.Title));
+        Assert.Equal("TestCategory!=OpensWindow", parts[0].Command[^1]);
+        Assert.Equal("TestCategory=OpensWindow", parts[2].Command[^1]);
+        Assert.Equal([2, 3], Checks.Parts([Mixed, whole, new Check("Plain", ["y"])], onlyWindows: false).Select((p, i) => (p, i)).Where(x => x.p.OpensWindows).Select(x => x.i));
+        Assert.Equal(["Unit (tests that open windows)", "Desktop"], Checks.Parts([Mixed, whole], onlyWindows: true).Select(p => p.Title));
+    }
+
+    [Fact]
+    public void Extra_test_options_stay_before_the_double_dash() =>
+        Assert.Equal(["a", "--only", "--", "b"], new Part(new Check("t", ["a", "--", "b"]), false, ["--only"]).Command);
+
+    [Fact]
+    public void A_half_written_window_list_is_refused()
+    {
+        Directory.CreateDirectory(Path.Combine(Proj, "build"));
+        File.WriteAllText(Checks.ConfigPath(Proj), """{ "checks": [ { "title": "Unit", "run": ["x"], "windows": { "only": ["--a"] } } ] }""");
+        Assert.Contains("needs both", Assert.Throws<InvalidOperationException>(() => Checks.Load(Proj, "dev")).Message);
+        File.WriteAllText(Checks.ConfigPath(Proj), """{ "checks": [ { "title": "Unit", "run": ["x"], "windows": { "what": "Chrome", "only": ["--a"], "skip": ["--b"] } } ] }""");
+        Assert.Equal("Chrome", Checks.Load(Proj, "dev")[0].Windows!.What);
+    }
+
+    [Theory]
+    [InlineData("FortniteClient-Win64-Shipping", true)]
+    [InlineData("SomeNewGame-Win64-Shipping", true)]
+    [InlineData("chrome", false)]
+    [InlineData("mygame", true)]
+    [InlineData("cs2", false)]
+    public void Games_are_known_by_name_and_the_user_can_add_or_exclude_one(string process, bool game) =>
+        Assert.Equal(game, GameWatch.ByName(process, ["mygame.exe", "-cs2"]));
+
+    [Theory]
+    [InlineData(@"D:\Steam\steamapps\common\Portal 2\portal2.exe", true)]
+    [InlineData(@"D:\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe", false)]
+    [InlineData(@"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe", false)]
+    [InlineData(@"C:\Program Files (x86)\Epic Games\Epic Online Services\service\EpicOnlineServicesHost.exe", false)]
+    [InlineData(@"D:\Epic Games\RocketRacing\Game.exe", true)]
+    [InlineData(@"C:\Windows\explorer.exe", false)]
+    [InlineData(null, false)]
+    public void Games_are_known_by_the_folder_they_are_installed_in(string? path, bool game) =>
+        Assert.Equal(game, GameWatch.ByFolder("x", path, []));
+
+    [Fact]
+    public void Fortnite_is_called_by_its_name() => Assert.Equal(("Fortnite", "Other"), (GameWatch.Friendly("FortniteClient-Win64-Shipping"), GameWatch.Friendly("Other-Win64-Shipping")));
+
+    [Theory]
+    [InlineData(0xFFFFFFFFUL, 0xFF000000UL)]
+    [InlineData(0xFUL, 0xCUL)]
+    [InlineData(0x1UL, 0x1UL)]
+    public void During_a_game_the_tests_keep_a_quarter_of_the_processor(ulong all, ulong few) => Assert.Equal(few, Native.QuietCores(all));
+
+    [Fact]
+    public void Progress_and_time_left_come_from_the_last_run()
+    {
+        PastRun?[] past = [new() { Seconds = 60, Count = 10 }, new() { Seconds = 180, Count = 0 }];
+        Assert.Equal(12, History.Percent(past, 0, 0.5));
+        Assert.Equal(25, History.Percent(past, 1, 0));
+        Assert.Equal(100, History.Percent(past, 2, 0));
+        Assert.Equal(210, History.SecondsLeft(past, 0, 30));
+        Assert.Equal(-1, History.SecondsLeft([past[0], null], 0, 30));
+        Assert.Equal(0.5, History.Fraction(past[1], 90, 0, 0));
+        Assert.Equal("about 4 min left", History.Say(210));
+        Assert.Equal("", History.Say(-1));
+        Assert.Equal(0, History.Percent([null], 0, History.Fraction(null, 50, 0, 0)));
+    }
+
+    private static NotRunNote Left => new() { AtUtc = DateTime.UtcNow, Game = "Fortnite", Groups = [new() { Check = "Unit", What = "real windows", Tests = ["Opens_a_window"] }] };
+
+    [Fact]
+    public void Left_tests_are_remembered_by_name_until_they_have_run()
+    {
+        Assert.Null(Gate.NotRun(Proj));
+        Gate.SetNotRun(Proj, Left);
+        var message = Gate.NotRunMessage(Proj, Gate.NotRun(Proj)!);
+        foreach (var part in (string[])["Fortnite", "Opens_a_window", "NOT finished", "Run_Tests.cmd left", "do not push"]) Assert.Contains(part, message);
+        Gate.SetNotRun(Proj, new NotRunNote());
+        Assert.Null(Gate.NotRun(Proj));
+    }
+
+    [Fact]
+    public void Left_tests_wait_for_the_end_of_the_game_and_then_run()
+    {
+        var started = new List<string>();
+        var finished = new RunState { Project = "proj", Root = Proj, Pid = 4242, Phase = "passed", ExitCode = Exit.Passed, StartedUtc = DateTime.UtcNow };
+        Follower Make(StringWriter o, Func<Game?> game, int ms) => new(Proj, o, TimeSpan.FromMilliseconds(ms), false)
+        {
+            FindGame = game, CalmAfterGame = TimeSpan.FromMilliseconds(100),
+            StartHost = (_, mode) => { started.Add(mode); Gate.SetNotRun(Proj, null); Gate.Save(finished); return 4242; },
+        };
+        var none = new StringWriter();
+        Assert.Equal(Exit.Passed, Make(none, () => null, 1000).Run("left", human: false));
+        Assert.Contains("NONE", none.ToString());
+
+        Gate.SetNotRun(Proj, Left);
+        var busy = new StringWriter();
+        Assert.Equal(Exit.LeftOver, Make(busy, () => new Game("Fortnite", 1), 300).Run("left", human: false));
+        Assert.Contains("Opens_a_window", busy.ToString());
+        Assert.Empty(started);
+
+        var polls = 0;
+        Assert.Equal(Exit.Passed, Make(new StringWriter(), () => ++polls < 4 ? new Game("Fortnite", 1) : null, 5000).Run("left", human: false));
+        Assert.Equal(["left"], started);
+    }
+
+    [Fact]
+    public void A_failure_stays_on_screen_as_one_line() =>
+        Assert.Equal("✖  Demo:  2 failed  ·  A.B", Overlay.StripText(new RunState { Project = "Demo", Failed = 2, Failures = ["A.A", "A.B"] }, Exit.Failed));
 }

@@ -14,6 +14,7 @@ public static class Exit
     public const int Missing = 3;
     public const int Stopped = 4;
     public const int Waiting = 5;
+    public const int LeftOver = 6;
 }
 
 public sealed class RunState
@@ -35,9 +36,13 @@ public sealed class RunState
     public DateTime StartedUtc { get; set; }
     public DateTime? EndedUtc { get; set; }
     public int ExitCode { get; set; } = -1;
+    public string Game { get; set; } = "";
+    public int SecondsLeft { get; set; } = -1;
+    public bool TotalIsGuess { get; set; }
+    public int NotRun { get; set; }
 
     [JsonIgnore]
-    public bool Final => Phase is "passed" or "failed" or "stopped" or "error";
+    public bool Final => Phase is "passed" or "failed" or "stopped" or "error" or "leftover";
 }
 
 public sealed class StopNote
@@ -47,10 +52,27 @@ public sealed class StopNote
     public List<string> Pending { get; set; } = [];
 }
 
+public sealed class NotRunGroup
+{
+    public string Check { get; set; } = "";
+    public string What { get; set; } = "";
+    public List<string> Tests { get; set; } = [];
+}
+
+public sealed class NotRunNote
+{
+    public DateTime AtUtc { get; set; }
+    public string Game { get; set; } = "";
+    public string Mode { get; set; } = "dev";
+    public List<NotRunGroup> Groups { get; set; } = [];
+}
+
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(RunState))]
 [JsonSerializable(typeof(StopNote))]
 [JsonSerializable(typeof(OverlaySettings))]
+[JsonSerializable(typeof(NotRunNote))]
+[JsonSerializable(typeof(Dictionary<string, PastRun>))]
 internal sealed partial class GateJson : JsonSerializerContext;
 
 public static class Gate
@@ -109,6 +131,40 @@ public static class Gate
         Write(StopFile(root), JsonSerializer.Serialize(note, GateJson.Default.StopNote));
     }
 
+    public static string NotRunFile(string root) => Path.Combine(RunFolder(root), "not-run.json");
+
+    public static NotRunNote? NotRun(string root)
+    {
+        try { return File.Exists(NotRunFile(root)) && JsonSerializer.Deserialize(File.ReadAllText(NotRunFile(root)), GateJson.Default.NotRunNote) is { Groups.Count: > 0 } n ? n : null; }
+        catch (Exception e) when (e is JsonException or IOException) { return null; }
+    }
+
+    public static void SetNotRun(string root, NotRunNote? note)
+    {
+        if (note is { Groups.Count: > 0 }) Write(NotRunFile(root), JsonSerializer.Serialize(note, GateJson.Default.NotRunNote));
+        else if (File.Exists(NotRunFile(root))) File.Delete(NotRunFile(root));
+    }
+
+    public static string NotRunMessage(string root, NotRunNote note)
+    {
+        var text = new StringBuilder();
+        text.AppendLine($"NOT RUN  {ProjectName(root)}: these tests open real windows, and the user is playing a game ({note.Game}, {note.AtUtc.ToLocalTime():ddd HH:mm}). They were left out so the game keeps the focus:");
+        foreach (var g in note.Groups)
+        {
+            text.AppendLine($"           {g.Check}: {g.What}");
+            foreach (var t in g.Tests) text.AppendLine("             - " + t);
+        }
+        text.Append("""
+            FOR AI AGENTS: the task is NOT finished while these tests are left. They are neither passed nor failed.
+              1. Do not start them any other way. Go on with work that does not need them. Commit, but do not push yet.
+              2. Then run "developer_tools\Run_Tests.cmd left": it waits until the game is closed and runs ONLY these tests.
+                 Can you run a command in the background? Add --forever and go on when it ends. Otherwise run it once; do not repeat it in a loop.
+              3. Still exit 6? End your message with: "Tests NOT run yet", the project, the names above, "you were playing". Ask the user to say "run the tests" after the game, then do step 2.
+              4. Exit 0: now push.
+            """);
+        return text.ToString();
+    }
+
     public static void Allow(string root)
     {
         if (File.Exists(StopFile(root))) File.Delete(StopFile(root));
@@ -140,7 +196,19 @@ public static class Gate
         catch (InvalidOperationException) { return false; }
     }
 
-    public static List<RunState> Running()
+    private static bool StillShown(RunState s)
+    {
+        if (s.Phase is not ("failed" or "error")) return false;
+        try
+        {
+            using var p = Process.GetProcessById(s.Pid);
+            return p.ProcessName.StartsWith("test-gate", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (ArgumentException) { return false; }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    public static List<RunState> Running(bool withFailedWindows = false)
     {
         var folder = Path.Combine(Home, "runs");
         if (!Directory.Exists(folder)) return [];
@@ -152,14 +220,14 @@ public static class Gate
             try
             {
                 var s = JsonSerializer.Deserialize(File.ReadAllText(file), GateJson.Default.RunState);
-                if (Alive(s)) list.Add(s!);
+                if (Alive(s) || withFailedWindows && s is not null && StillShown(s)) list.Add(s!);
             }
             catch (Exception e) when (e is IOException or JsonException) { }
         }
         return list;
     }
 
-    private static void Write(string path, string text)
+    internal static void Write(string path, string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + "." + Environment.ProcessId + ".tmp";
