@@ -72,7 +72,7 @@ LAYOUT
   developer_tools\New-AppIcon.ps1        regenerates the shield icon
   developer_tools\Find_and_Remove_Comments.cmd  runs Compiled\remove-comments.exe on the repository it sits in
   developer_tools\Sanitize_Check.cmd            runs "Compiled\ai-sanitize.exe check ." on the repository it sits in
-  developer_tools\Run_Tests.cmd                 runs "Compiled\test-gate.exe <args>" on the repository it sits in (run | wait | status | allow)
+  developer_tools\Run_Tests.cmd                 runs "Compiled\test-gate.exe <args>" on the repository it sits in (run | wait | left | github | status | allow)
                                          Both files are identical in every repository. They look for the .exe in <repo>\Compiled,
                                          ..\Sanitization\Compiled, then <drive>:\*\Sanitization\Compiled; exit 3 when it is missing.
   developer_tools\Sync-Projects.ps1      copies docs\agents\AGENTS.shared.md (between the shared:start / shared:end marks of

@@ -41,6 +41,8 @@ try
             return new Follower(Root(1), Console.Out, limit, forever || human).Run("left", human);
         case "wait":
             return new Follower(Root(1), Console.Out, limit, true).Wait();
+        case "github":
+            return new GitHubResult(Root(1), Console.Out, limit).Wait();
         case "status":
             Follower.Status(Root(1), Console.Out);
             return 0;
@@ -56,6 +58,7 @@ try
                   test-gate [run] [folder]   run the checks (dev mode), follow them for up to 8 minutes
                   test-gate wait [folder]    keep following a run that is still going or paused
                   test-gate left [folder]    wait until the game is closed, then run only the tests that were left out because of it
+                  test-gate github [folder]  after a push: wait for the GitHub checks of this commit and name what failed
                   test-gate status           is Stop or Pause active? are tests left over? is a game open? which runs are going?
                   test-gate allow            clear Stop and Pause (only when the user says so)
                   --release                  run the checks of a release build    --forever   follow without the 8-minute limit

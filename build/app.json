@@ -26,7 +26,7 @@
   "outputs": ["Compiled/sanitize.exe", "Compiled/ai-sanitize.exe", "Compiled/remove-comments.exe", "Compiled/test-gate.exe", "Compiled/*.dll"],
   "privacyScan": ["Compiled/*.exe"],
   "assets": ["obj/Sanitization-v{version}-win-x64.zip"],
-  "release": { "publish": "local", "keep": 10 },
+  "release": { "publish": "local", "requiredChecks": ["Build + test (Windows)", "Nothing private in what this push adds"], "keep": 10 },
   "devRun": {
     "project": "src/Sanitization.App/Sanitization.App.csproj",
     "exe": "sanitize.exe",

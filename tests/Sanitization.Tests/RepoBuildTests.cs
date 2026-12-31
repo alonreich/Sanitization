@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using RepoBuild;
@@ -105,6 +106,60 @@ public sealed class RepoBuildTests : IDisposable
         Assert.True(Release.Push(plan, log));
         Git("commit", "-q", "--allow-empty", "-m", "newer");
         Assert.False(Release.Push(plan, log));
+    }
+
+    private static string Checks(params (string Name, string Conclusion)[] runs) =>
+        "{\"check_runs\":[" + string.Join(",", runs.Select(r => $$"""{"name":"{{r.Name}}","status":"{{(r.Conclusion == "" ? "queued" : "completed")}}","conclusion":"{{r.Conclusion}}","started_at":"2026-12-31T10:00:00Z"}""")) + "]}";
+
+    private string Commit(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_root, path))!);
+        Write(path, text);
+        Git("add", "-A");
+        Git("commit", "-q", "-m", path);
+        return Git("rev-parse", "HEAD");
+    }
+
+    [Theory]
+    [InlineData("success", 0)]
+    [InlineData("failure", 1)]
+    [InlineData("cancelled", 1)]
+    [InlineData("skipped", 1)]
+    [InlineData("", 1)]
+    public void AReleaseAfterATextChangeUsesTheChecksOfTheLastCodeChange(string tests, int problems)
+    {
+        var code = Commit("source.txt", "new code");
+        Commit("docs/guide.md", "words");
+        var head = Commit("developer_tools/test-window.json", "moved");
+        var found = Release.CiProblems(head, ["Tests"], sha => sha == code ? Checks(("Tests", tests)) : Checks(("Leak check", "success")));
+        Assert.Equal(problems, found.Count);
+    }
+
+    [Fact]
+    public void AReleaseIsBlockedUntilTheTestsOfTheCodeChangeAppear()
+    {
+        var older = Git("rev-parse", "HEAD");
+        Commit("source.txt", "new code");
+        var head = Commit("README.md", "words");
+        var found = Release.CiProblems(head, ["Tests"], sha => sha == older ? Checks(("Tests", "success")) : Checks(("Leak check", "success")));
+        Assert.Contains("has not run", Assert.Single(found));
+    }
+
+    [Fact]
+    public void ARedCheckOnTheNewestCommitBlocksEvenWhenItIsNotListed() =>
+        Assert.Contains("Leak check", Assert.Single(Release.CiProblems(Git("rev-parse", "HEAD"), ["Tests"], _ => Checks(("Tests", "success"), ("Leak check", "failure")))));
+
+    [Theory]
+    [InlineData("README.md", true)]
+    [InlineData("docs/a/b.md", true)]
+    [InlineData("developer_tools/test-window.json", true)]
+    [InlineData("docs/ci/ci.yml", false)]
+    [InlineData("src/readme.md", false)]
+    [InlineData("version.txt", false)]
+    public void OnlyTextFilesSkipTheTestsOnGitHub(string path, bool text)
+    {
+        Assert.Equal(text, Release.IsText(path));
+        Assert.Contains("paths-ignore: ['*.md', 'docs/**/*.md', 'developer_tools/test-window.json']", File.ReadAllText(Path.Combine(Source(), "docs", "ci", "ci.yml")));
     }
 
     [Fact]
