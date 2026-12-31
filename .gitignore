@@ -9,3 +9,4 @@ developer_tools/build.log
 sanitize-map.local.json
 build.log
 .dev-run/
+/logs/

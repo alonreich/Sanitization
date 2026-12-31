@@ -56,7 +56,7 @@ foreach ($folder in $folders) {
     }
     $buildTool = Join-Path $folder.FullName 'build\RepoBuild'
     if ($folder.FullName -ne $root -and (Test-Path $buildTool)) {
-        foreach ($source in @(Get-ChildItem "$root\build\RepoBuild" -File) + (Get-Item "$root\build\Bootstrap.ps1")) {
+        foreach ($source in @(Get-ChildItem "$root\build\RepoBuild" -File) + (Get-Item "$root\build\Bootstrap.ps1", "$root\build\Folder-Access.ps1")) {
             $name = $source.FullName.Substring($root.Length + 1)
             $target = Join-Path $folder.FullName $name
             $text = Read-Plain $source.FullName
