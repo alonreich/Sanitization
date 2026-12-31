@@ -15,7 +15,10 @@ foreach ($folder in $folders) {
     if ([IO.File]::ReadAllText($agents) -notmatch $pattern) { continue }
 
     $changed = @()
-    foreach ($name in 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md') {
+    $appJson = Join-Path $folder.FullName 'build\app.json'
+    $ownRules = (Test-Path $appJson) -and (Read-Plain $appJson) -match '"sharedRules"\s*:\s*false'
+    if ($ownRules) { "OWN RULES $($folder.Name) (AGENTS.md and developer_tools left as they are)" }
+    foreach ($name in $(if (-not $ownRules) { 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md' })) {
         $file = Join-Path $folder.FullName $name
         if (-not (Test-Path $file)) { continue }
         $old = [IO.File]::ReadAllText($file)
@@ -26,7 +29,7 @@ foreach ($folder in $folders) {
 
     $tools = Join-Path $folder.FullName 'developer_tools'
     [void][IO.Directory]::CreateDirectory($tools)
-    foreach ($name in $wrappers) {
+    foreach ($name in $(if (-not $ownRules) { $wrappers })) {
         $source = Join-Path $PSScriptRoot $name
         $target = Join-Path $tools $name
         if ($source -eq $target) { continue }
@@ -39,7 +42,6 @@ foreach ($folder in $folders) {
         [IO.File]::WriteAllText($target, $text, $utf8)
         $changed += "developer_tools\$name"
     }
-    $appJson = Join-Path $folder.FullName 'build\app.json'
     $sharedCi = -not ((Test-Path $appJson) -and (Read-Plain $appJson) -match '"sharedCi"\s*:\s*false')
     foreach ($wf in @('leak-check.yml') + @(if ($sharedCi) { 'ci.yml' })) {
         $ci = Join-Path $folder.FullName ".github\workflows\$wf"

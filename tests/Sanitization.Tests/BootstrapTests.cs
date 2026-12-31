@@ -40,6 +40,15 @@ public sealed class BootstrapTests
     }
 
     [Fact]
+    public void The_sync_leaves_the_rules_and_tools_of_a_project_with_its_own_alone()
+    {
+        var sync = File.ReadAllText(Path.Combine(Root(), "developer_tools", "Sync-Projects.ps1"));
+        Assert.Contains("\"sharedRules\"", sync);
+        Assert.Contains("if (-not $ownRules) { $wrappers }", sync);
+        Assert.Contains("if (-not $ownRules) { 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md' }", sync);
+    }
+
+    [Fact]
     public void The_repair_command_in_the_messages_exists_and_is_copied_to_every_project()
     {
         var root = Root();

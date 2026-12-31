@@ -36,6 +36,7 @@
 - Logs and test reports (TRX, `.log`) that name your PC, user or folders are one row per project instead of three
   rows per file, and the fix deletes them (they are rebuilt next run) instead of moving them to the vault.
 ### Technical
+- `Sync-Projects.ps1`: `"sharedRules": false` in `build/app.json` keeps the `AGENTS.md` text and the three `developer_tools` commands of a project (Agents_to_Tabs has stricter ones); the build tool and hooks are still copied.
 - RepoBuild, taken over from Agents_to_Tabs: `Release.Undo` uses `git reset --keep` or restores only the stamped files; `CommitVersion` runs inside the undo block; `Release.Push` accepts a push whose tag is on GitHub; `TestGate.Find` no longer searches other folders of the drive; `LeakScan.OpenToEveryone` guards `ai-sanitize.exe` and `test-gate.exe`; `Program.TextHit` skips chance matches in binary data. Tests: `RepoBuildTests`.
 - `Bootstrap.ps1`: `Get-PinnedSdk` uses exactly the SDK of `global.json`, but only with `rollForward: disable`; other projects keep taking newer versions. `Folder-Access.ps1` (named by the message of `LeakScan` and `TestGate`) is in the master and `Sync-Projects.ps1` copies it. Tests: `BootstrapTests`.
 - test-gate: Pause and Stop are per project (`paused` and `stopped.json` in that project's run folder; `allow` and `status` act on the current project).
