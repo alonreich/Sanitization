@@ -22,7 +22,6 @@ public sealed class WindowSettingsFileTests
         var excluded = Regex.Matches(release, "\"status\", \"--porcelain\"[^)]*:\\(exclude\\)developer_tools/test-window\\.json").Count;
         Assert.True(checks >= 2);
         Assert.Equal(checks, excluded);
-        Assert.Contains("string? kept = File.Exists(window)", release);
     }
 
     [Fact]

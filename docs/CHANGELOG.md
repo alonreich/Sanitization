@@ -2,6 +2,9 @@
 
 ## Unreleased
 ### What's new for you
+- Fixed: a release that fails no longer erases work you saved while it was running.
+- Fixed: a release counts as sent when it did arrive on GitHub, even if the connection broke at the end.
+- Builds start the shared test and leak tools only when no other account on the PC can change them.
 - The test window is much wider. Move it by the dotted grip in either top corner; resize it from any edge or corner (they light up under the mouse, and the bottom corners are marked). Each project remembers where, how big and on which screen you left its window, in a small file saved with the project in git, so a new PC or a lost folder keeps it.
 - The test window has a mute button and a volume slider (50% at first) for the sound the tests make. Only their sound changes, not the rest of your PC, and each project remembers your choice.
 - Pause and Stop now affect only the project whose window you pressed; other projects keep testing.
@@ -33,6 +36,8 @@
 - Logs and test reports (TRX, `.log`) that name your PC, user or folders are one row per project instead of three
   rows per file, and the fix deletes them (they are rebuilt next run) instead of moving them to the vault.
 ### Technical
+- RepoBuild, taken over from Agents_to_Tabs: `Release.Undo` uses `git reset --keep` or restores only the stamped files; `CommitVersion` runs inside the undo block; `Release.Push` accepts a push whose tag is on GitHub; `TestGate.Find` no longer searches other folders of the drive; `LeakScan.OpenToEveryone` guards `ai-sanitize.exe` and `test-gate.exe`; `Program.TextHit` skips chance matches in binary data. Tests: `RepoBuildTests`.
+- `Bootstrap.ps1` of Agents_to_Tabs still has its own `Get-PinnedSdk` (exact SDK from `global.json`), which is not in the master: `Sync-Projects.ps1` would remove it there.
 - test-gate: Pause and Stop are per project (`paused` and `stopped.json` in that project's run folder; `allow` and `status` act on the current project).
 - RepoBuild: test-gate exit 5 now says "PAUSED OR STILL RUNNING" (it said the user paused even when the tests were only slow, e.g. FVS takes about 8.5 minutes).
 - test-gate: `OverlaySettings` (per project `developer_tools/test-window.json`, tracked in git; every clean-tree check excludes it and `Release.Undo` keeps it; the old shared `%LOCALAPPDATA%\TestGate\overlay.json` seeds a project's first run: place, size, volume, mute; default width 1035; `Layout` 2 drops a size saved by the 690 px window once); resize handles call `BeginResizeDrag`, width is capped to the screen; `TestAudio` sets volume and mute on the Windows audio sessions of the processes in the test job object (Core Audio through vtable calls, NativeAOT-safe), re-applied every second so new sounds follow.
