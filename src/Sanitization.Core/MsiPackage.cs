@@ -77,8 +77,8 @@ internal static partial class MsiPackage
                 var outDir = Path.Combine(temp, "x" + n);
                 Directory.CreateDirectory(outDir);
                 await File.WriteAllBytesAsync(cab, stream, ct);
-                var extract = Path.Combine(Environment.SystemDirectory, "extrac32.exe");
-                var r = await Proc.RunAsync(extract, temp, ["/Y", "/E", "/L", outDir, cab], ct);
+                var r = await Proc.RunAsync(Path.Combine(Environment.SystemDirectory, "tar.exe"), temp, ["-xf", cab, "-C", outDir], ct);
+                if (r.ExitCode != 0) r = await Proc.RunAsync(Path.Combine(Environment.SystemDirectory, "expand.exe"), temp, ["-F:*", cab, outDir], ct);
                 if (r.ExitCode != 0) continue;
                 var root = Path.GetFullPath(outDir).TrimEnd('\\') + "\\";
                 foreach (var file in Directory.EnumerateFiles(outDir, "*", SearchOption.AllDirectories))

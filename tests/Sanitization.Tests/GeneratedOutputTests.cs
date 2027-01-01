@@ -148,6 +148,19 @@ public class GeneratedOutputTests
         Assert.Empty(Directory.GetDirectories(Path.GetTempPath(), "sanitize-msi-*"));
     }
 
+    [Fact]
+    public void Installers_are_unpacked_without_a_window_that_takes_the_focus()
+    {
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null; d = d.Parent)
+        {
+            var file = Path.Combine(d.FullName, "src", "Sanitization.Core", "MsiPackage.cs");
+            if (!File.Exists(file)) continue;
+            Assert.DoesNotContain("extrac32", File.ReadAllText(file));
+            return;
+        }
+        Assert.Fail("MsiPackage.cs not found");
+    }
+
     private static string MakeCab(string dir, string file)
     {
         var cab = Path.Combine(dir, file + ".cab");

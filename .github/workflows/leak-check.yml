@@ -56,7 +56,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $base = git rev-list --max-parents=0 HEAD | Select-Object -First 1 }
           $out = & "$env:RUNNER_TEMP/sanitizer/tool/ai-sanitize.exe" check . --since $base 2>&1
           $code = $LASTEXITCODE
-          $out | ForEach-Object { "$_" -replace '\| value=.*? \| at=', '| value=(hidden) | at=' } | Write-Host
+          $out | ForEach-Object { "$_" -replace '\| value=.*? \| at=', '| value=(hidden) | at=' -replace '( \| at=[^|]*)\| context=.*', '$1' } | Write-Host
           if ($code -eq 1) { Write-Host '::error::POSSIBLE LEAK: this push is already on GitHub. Read the LEAK lines above. A real key or password: change it now, then remove it.' }
           elseif ($code -ne 0) { Write-Host "::error::The leak check did not finish (exit $code), so this push was not checked." }
           exit $code

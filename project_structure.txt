@@ -157,7 +157,7 @@ LAYOUT
                          project or its parent (Medium) or with identity (High); no auto-fix (rebuild with /PDBALTPATH:%_PDB%),
                          except DeleteFiles when it sits in a Patterns.BuildOutputFolder (artifacts/publish/dist/out/output).
                          Untracked .msi: ScanInstallerAsync -> MsiPackage.PartsAsync (msi.dll _Streams read-only, cabinets unpacked
-                         by System32\extrac32.exe into a temp folder that is deleted after) -> identity rules + RSDS paths of every
+                         by System32\tar.exe into a temp folder that is deleted after) -> identity rules + RSDS paths of every
                          file inside -> one "Installer you build contains your PC info" row (ShippedInstallerCategory).
                          S2 ScanOldObjectsAsync: git fsck --unreachable --no-reflogs blobs/commits/tags (reflog-held pre-rewrite
                          history) -> one "Old git data kept only on this PC" row, FixActions.PruneOldObjects (reflog expire --all

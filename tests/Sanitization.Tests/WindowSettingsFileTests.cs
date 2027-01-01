@@ -41,5 +41,6 @@ public sealed class WindowSettingsFileTests
         Assert.Contains("src/Sanitization.Cli/Sanitization.Cli.csproj", workflow);
         Assert.True(File.Exists(Path.Combine(Root(), "src", "Sanitization.Cli", "Sanitization.Cli.csproj")));
         Assert.Contains("value=(hidden)", workflow);
+        Assert.Contains("context=.*", workflow);
     }
 }
