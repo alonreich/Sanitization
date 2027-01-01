@@ -132,6 +132,18 @@ public sealed class RepoRenewerTests : IDisposable
     }
 
     [Fact]
+    public async Task An_empty_clean_copy_of_an_earlier_try_is_used_and_a_filled_one_is_refused()
+    {
+        Create("o/app" + RepoRenewer.NewSuffix, "private");
+        Assert.True((await Renewer().PlanAsync(_project, CancellationToken.None)).Ready);
+        _hub["o/app" + RepoRenewer.NewSuffix].Info["visibility"] = "public";
+        Assert.False((await Renewer().PlanAsync(_project, CancellationToken.None)).Ready);
+        _hub["o/app" + RepoRenewer.NewSuffix].Info["visibility"] = "private";
+        _repo.Git("push", "-q", _hub["o/app" + RepoRenewer.NewSuffix].Bare.Path, "main");
+        Assert.False((await Renewer().PlanAsync(_project, CancellationToken.None)).Ready);
+    }
+
+    [Fact]
     public async Task It_refuses_while_this_PC_and_GitHub_differ()
     {
         _repo.Write("b.txt", "b");

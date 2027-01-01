@@ -46,7 +46,8 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
             if (count > 0) blocks.Add($"{count} {what} cannot be copied");
         }
         foreach (var suffix in new[] { OldSuffix, NewSuffix })
-            if ((await _gh(["api", $"repos/{repo.FullName}{suffix}", "--jq", ".name"], ct)) is { Ok: true } other && other.StdOut.Trim() == repo.Name + suffix)
+            if (await ExistsAsync(new GitHubRepoRef(repo.Owner, repo.Name + suffix), ct)
+                && !(suffix == NewSuffix && await IsEmptyAsync(p.Path, new GitHubRepoRef(repo.Owner, repo.Name + suffix), isPublic, ct)))
                 blocks.Add($"{repo.Name}{suffix} already exists on GitHub: finish or delete it first");
 
         var pulls = (await LinesAsync($"repos/{repo.FullName}/pulls?state=all&per_page=100", ".[].number", ct)).Count;
@@ -102,11 +103,13 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
                 rules.Add(file);
             }
 
-            await MustAsync(ct, "repo", "create", fresh.FullName, plan.IsPublic ? "--public" : "--private", "--description", Text(root, "description"));
+            var largeFiles = (await Git.TryOutAsync(p.Path, ct, "lfs", "ls-files", "--all", "--name-only")).Trim().Length > 0;
+            if (largeFiles) await PushAsync(p.Path, ct, "lfs", "fetch", "--all", "origin");
+            if (!await ExistsAsync(fresh, ct)) await MustAsync(ct, "repo", "create", fresh.FullName, plan.IsPublic ? "--public" : "--private", "--description", Text(root, "description"));
             _log.Add($"made {fresh.FullName}");
             var tags = (await TipsAsync(p.Path, repo, ct)).Where(t => t.Key.StartsWith("refs/tags/", StringComparison.Ordinal)).Select(t => t.Key).ToList();
             var heads = "refs/heads/" + branch;
-            if ((await Git.TryOutAsync(p.Path, ct, "lfs", "ls-files", "--all", "--name-only")).Trim().Length > 0)
+            if (largeFiles)
                 await PushAsync(p.Path, ct, ["lfs", "push", "--all", _url(fresh), .. tags.Prepend(heads)]);
             await PushAsync(p.Path, ct, "push", _url(fresh), $"{heads}:{heads}");
             if (tags.Count > 0) await PushAsync(p.Path, ct, ["push", _url(fresh), .. tags.Select(t => $"{t}:{t}")]);
@@ -192,6 +195,15 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
         _log.Add("checked: branch, tags and release files are the same in the clean copy");
     }
 
+    private async Task<bool> ExistsAsync(GitHubRepoRef repo, CancellationToken ct) =>
+        await _gh(["api", $"repos/{repo.FullName}", "--jq", ".name"], ct) is { Ok: true } r && r.StdOut.Trim() == repo.Name;
+
+    private async Task<bool> IsEmptyAsync(string path, GitHubRepoRef repo, bool isPublic, CancellationToken ct)
+    {
+        using var info = await JsonAsync($"repos/{repo.FullName}", ct);
+        return Text(info.RootElement, "visibility") == "public" == isPublic && (await TipsAsync(path, repo, ct)).Count == 0 && (await ReleasesAsync(repo, ct)).Count == 0;
+    }
+
     private async Task<List<Release>> ReleasesAsync(GitHubRepoRef repo, CancellationToken ct)
     {
         using var doc = await JsonAsync($"repos/{repo.FullName}/releases?per_page=100", ct);
@@ -215,7 +227,7 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
     private static async Task PushAsync(string path, CancellationToken ct, params string[] args)
     {
         var r = await Git.RunAsync(path, ct, args);
-        if (!r.Ok) throw new InvalidOperationException("upload failed: " + (r.StdOut + "\n" + r.StdErr).Trim());
+        if (!r.Ok) throw new InvalidOperationException($"git {args[0]} failed: " + (r.StdOut + "\n" + r.StdErr).Trim());
     }
 
     private async Task<List<string>> LinesAsync(string path, string filter, CancellationToken ct) =>
