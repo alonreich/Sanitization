@@ -185,7 +185,7 @@ public class LeftoverTests
         using var repo = new TestRepo();
         repo.WriteBytes("docs/shot.png", Png(1920, 1080));
         repo.WriteBytes("docs/logo.png", Png(300, 200));
-        repo.Write("list.md", "best: " + Recording + "\n");
+        repo.Write("list.md", "best: Meeting with Dana 2026" + "-01-01 14-45-19.mkv\nclip: " + Recording + "\n");
         repo.Commit("first");
         repo.Git("rm", "-q", "list.md");
         repo.Commit("second");
@@ -194,6 +194,7 @@ public class LeftoverTests
         Assert.Equal("docs/shot.png", shot.RelativePath);
         Assert.False(shot.CanFix);
         var name = Assert.Single(found, x => x.Category == Leftovers.RecordingCategory);
+        Assert.DoesNotContain("DVR", name.Value);
         Assert.True(name.InLocalHistory);
         Assert.Equal(Severity.Medium, name.Severity);
     }

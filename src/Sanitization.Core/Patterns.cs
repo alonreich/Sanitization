@@ -73,7 +73,7 @@ internal static partial class Patterns
     [GeneratedRegex(@"(?i)(^|/)(\.env(\.(?!example$|sample$|template$|dist$|defaults?$)[^/]+)?|id_(rsa|dsa|ecdsa|ed25519)|credentials\.json|secrets?\.json|client_secrets?[^/]*\.json|service[-_]account[^/]*\.json|[^/]+\.(key|pfx|p12|jks|keystore|kdbx|ppk|dmp|mdmp|har|pcap|pcapng|evtx|etl|publishsettings|ovpn))$")]
     internal static partial Regex SensitiveFileName();
 
-    [GeneratedRegex(@"(?i)(users\.noreply\.github\.com$|^(no-?reply|noreply\+?[^@]*)@|^git@(github|gitlab|bitbucket)\.|@([a-z0-9-]+\.)*(example|localhost|test|invalid|local|domain|yourdomain|mydomain|company|contoso|fabrikam|email|acme)\.[a-z.]+$|\.(test|invalid|example|localhost|local)$|^(user|name|someone|john\.?doe|jane\.?doe|you|me|first\.last|firstname\.lastname)@)")]
+    [GeneratedRegex(@"(?i)(users\.noreply\.github\.com$|^(no-?reply|noreply\+?[^@]*)@|^git@(github|gitlab|bitbucket)\.|^support@github\.com$|@([a-z0-9-]+\.)*(example|localhost|test|invalid|local|domain|yourdomain|mydomain|company|contoso|fabrikam|email|acme)\.[a-z.]+$|\.(test|invalid|example|localhost|local)$|^(user|name|someone|john\.?doe|jane\.?doe|you|me|first\.last|firstname\.lastname)@)")]
     internal static partial Regex HarmlessEmail();
 
     [GeneratedRegex(@"(?i)(lock|version[^/]*$|\.csproj|\.props|\.nuspec|\.deps\.json|\.vcxproj|\.sln|assemblyinfo)")]

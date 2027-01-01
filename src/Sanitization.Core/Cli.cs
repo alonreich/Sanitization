@@ -22,6 +22,8 @@ public static class CliApp
           ai-sanitize ignored                               ai-sanitize tools
           ai-sanitize private list | add VALUE [REPLACEMENT] | remove VALUE
           ai-sanitize recreate-guide [FOLDER] --project NAME
+          ai-sanitize renew-repo [FOLDER] --project NAME [--yes]   removes old commits from GitHub: makes a clean copy of the repo, checks it and
+                                                                   swaps the names. Deletes nothing; without --yes it only shows the plan
           ai-sanitize help
 
         FOLDER defaults to the folder last chosen in the GUI. NAME = project folder name (case-insensitive).
@@ -75,6 +77,7 @@ public static class CliApp
                 "unignore" => Unignore(a, o, e),
                 "ignored" => Ignored(o),
                 "recreate-guide" => await GuideAsync(a, o, e, ct),
+                "renew-repo" => await RenewAsync(a, o, ct),
                 _ => Write(o, Help, 0),
             };
         }
@@ -120,7 +123,7 @@ public static class CliApp
                     break;
             }
         }
-        if (a.Command is "check" or "scan" or "fix" or "push" or "ignore" or "recreate-guide" && a.Positional.Count > 0) a.Folder = a.Positional[0];
+        if (a.Command is "check" or "scan" or "fix" or "push" or "ignore" or "recreate-guide" or "renew-repo" && a.Positional.Count > 0) a.Folder = a.Positional[0];
         return a;
     }
 
@@ -384,6 +387,28 @@ public static class CliApp
             CHECK  gh repo view {g.FullName} --json createdAt   (must be newer than the deletion)
             """);
         return 0;
+    }
+
+    private static async Task<int> RenewAsync(Args a, TextWriter o, CancellationToken ct)
+    {
+        var result = await OneProjectAsync(a, SettingsStore.Load(), ct);
+        var p = result.Project;
+        var renewer = new RepoRenewer();
+        var plan = await renewer.PlanAsync(p, ct);
+        foreach (var f in result.Findings.Where(f => f.OnRemote && f.Origin.Length == 0 && f.Severity != Severity.Low))
+            o.WriteLine($"  STILL-IN-HISTORY {Esc(f.Category)} | value={Esc(f.Value)} | at={Esc(f.RelativePath)} (it would be copied too; clean it first if it is private)");
+        foreach (var k in plan.Keeps) o.WriteLine("  KEEPS " + Esc(k));
+        foreach (var l in plan.Lost) o.WriteLine("  LOSES " + Esc(l));
+        foreach (var b in plan.Blocks) o.WriteLine("  BLOCKED " + Esc(b));
+        if (!plan.Ready || !a.Yes)
+        {
+            o.WriteLine($"RESULT {Esc(p.Name)} | renewed=no | reason={(plan.Ready ? "only a plan; repeat with --yes to do it" : "blocked")}");
+            return 1;
+        }
+        var r = await renewer.RunAsync(p, ct);
+        foreach (var l in r.Log) o.WriteLine("  " + Esc(l));
+        o.WriteLine($"RESULT {Esc(p.Name)} | renewed={(r.Ok ? "yes" : "no")}" + (r.Ok ? $" | old_repo={r.OldRepo} (private; delete it at https://github.com/{r.OldRepo}/settings)" : ""));
+        return r.Ok ? 0 : 1;
     }
 
     private static async Task<int> ToolsAsync(TextWriter o, CancellationToken ct)

@@ -2,6 +2,9 @@
 
 ## Unreleased
 ### What's new for you
+- New: removes old commits from GitHub for you. `ai-sanitize renew-repo` makes a clean copy of the project there, checks it and swaps the names. It deletes nothing and shows the plan first.
+- Names of game clips (ending in `.DVR.mp4`) no longer count as a leak.
+- Fewer false alarms: GitHub's support address, and everyday words taken for your organisation because of files that were never committed.
 - New: finds old commits that GitHub still shows after you erased them from your history, and lists what is inside them.
 - A project is no longer called clean when GitHub could not be asked about old commits.
 - New: finds what apps leave behind in a project: preview pictures, caches, saved projects, last used folders and window places.
@@ -55,6 +58,8 @@
 - Logs and test reports (TRX, `.log`) that name your PC, user or folders are one row per project instead of three
   rows per file, and the fix deletes them (they are rebuilt next run) instead of moving them to the vault.
 ### Technical
+- `RepoRenewer.cs`: plan (blocks on stars, forks, issues, secrets, webhooks, keys, collaborators, Pages, extra branches, tips that differ), copy to `NAME-clean-copy` (branch, tags, LFS, releases with files, rulesets, settings), verify, rename old to `NAME-old-to-delete` and make it private, rename the copy to `NAME`; gives the name back if the last step fails.
+- `PostPassAsync` learns organisation names only from files that are not git-ignored.
 - `Scanner.Leftovers.cs`: `ScanGitHubLeftoversAsync` takes SHAs from the GitHub activity list and `refs/pull/*/head`, fetches the ones no branch or tag holds into a temporary bare repo (project objects as alternates) and scans them; findings carry `Origin` = `github-old-commits` and have no automatic fix.
 - CLI adds `old_commits_check=` (none, ok, found, not-checked) and `old_commits=`; JSON adds `oldCommitsCheck` and `oldCommits`. `RemoteNotChecked` is also true for `not-checked`.
 - `Leftovers.Classify` / `CachePath` / `RecordingName` run on the working tree, history and the commit check; `HistoryRewriter.Plan.UtcDates` writes `+0000`.

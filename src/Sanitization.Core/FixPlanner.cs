@@ -10,7 +10,7 @@ public static class FixPlanner
         if (f.Origin == Leftovers.Origin)
         {
             f.Actions = FixActions.None;
-            f.FixDescription = f.NoFixReason = "Only GitHub can remove it: delete and recreate the repo (ai-sanitize recreate-guide) or ask GitHub Support. A push does not remove it.";
+            f.FixDescription = f.NoFixReason = "Only GitHub can remove it: renew the repo (ai-sanitize renew-repo) or ask GitHub Support. A push does not remove it.";
             return;
         }
         switch (f.Kind)

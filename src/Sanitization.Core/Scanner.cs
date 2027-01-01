@@ -492,7 +492,8 @@ public sealed partial class Scanner(RuleSet rules)
     private async Task PostPassAsync(List<string> ignored, CancellationToken ct)
     {
         var learned = new List<(string Label, string Domain)>();
-        foreach (var f in _findings.Values.Where(f => f.Kind == FindingKind.TextValue && f.Category == "E-mail address" && f.Severity <= Severity.Medium))
+        foreach (var f in _findings.Values.Where(f => f.Kind == FindingKind.TextValue && f.Category == "E-mail address" && f.Severity <= Severity.Medium
+                     && f.FileState != FileState.Ignored))
             if (OrgTerms.FromEmail(f.Value) is { } org && _ctx.Orgs.Learn(f.Value)) learned.Add(org);
         var strong = _findings.Values
             .Where(f => f.Kind == FindingKind.TextValue && f.Severity <= Severity.Medium && !f.InsideDocument && f.Value.Length >= 4 && f.Replacement is not null)

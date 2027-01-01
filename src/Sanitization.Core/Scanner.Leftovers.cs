@@ -30,6 +30,9 @@ internal static partial class Leftovers
     [GeneratedRegex(@"(?i)(?<!\d)20\d{2}([.-]?)(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])(?: - | at |[ _T-])(?:[01]\d|2[0-3])([.\-]?)[0-5]\d\2[0-5]\d(?:[^\\/:*?""<>|\r\n\d][^\\/:*?""<>|\r\n]{0,80}?|[.\d]{1,8}[^\\/:*?""<>|\r\n]{0,80}?)?\.(?:mp4|mkv|mov|avi|webm|m4v|png|jpe?g|webp|gif|wav|mp3|m4a|aac|heic)(?![A-Za-z0-9])")]
     internal static partial Regex RecordingName();
 
+    [GeneratedRegex(@"(?i)\.DVR\.(?:mp4|mkv|mov|png|jpe?g)$")]
+    internal static partial Regex GameClip();
+
     [GeneratedRegex(@"(?i)(?<![A-Za-z0-9])((?:last|recent|previous)[_-]?(?:import|export|open|opened|used|saved?|browsed?|project|input|output|source|target)?[_-]?(?:dir|directory|path|file|folder|import|export|project|document)s?(?:[_-]?(?:dir|path))?)[""']?\s*[:=>]\s*(?:\[\s*)?[""']?((?:[a-z]:[\\/]|\\\\|/home/|/users/|~/)[^""'<>\r\n]{2,260})")]
     private static partial Regex SavedPath();
 
@@ -61,6 +64,7 @@ internal static partial class Leftovers
         rules.Add(new Rule
         {
             Category = RecordingCategory, Regex = RecordingName(), Severity = Severity.Medium, Why = RecordingWhy, Generic = true,
+            Validate = (m, _, _) => GameClip().IsMatch(m.Value) ? Verdict.Drop : Verdict.Keep,
             Replace = m => "recording" + Path.GetExtension(m.Value),
         });
         rules.Add(new Rule
@@ -108,7 +112,7 @@ public sealed partial class Scanner
     {
         if (inTree && state is not (FileState.Tracked or FileState.Untracked)) return;
         var cache = Leftovers.CachePath().IsMatch(rel);
-        var recording = !cache && Leftovers.RecordingName().IsMatch(Path.GetFileName(rel));
+        var recording = !cache && Leftovers.RecordingName().IsMatch(Path.GetFileName(rel)) && !Leftovers.GameClip().IsMatch(rel);
         if (!cache && !recording || Patterns.VendorPath().IsMatch(rel)) return;
         var f = AddWholeFile(rel, state, cache ? Leftovers.CacheCategory : Leftovers.RecordingCategory,
             Patterns.TestPath().IsMatch(rel) ? Severity.Low : Severity.Medium, cache ? Leftovers.CacheWhy : Leftovers.RecordingWhy, inTree);

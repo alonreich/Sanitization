@@ -1,0 +1,209 @@
+using System.Text.Json;
+
+namespace Sanitization.Core;
+
+public sealed record RenewPlan(bool Ready, IReadOnlyList<string> Blocks, IReadOnlyList<string> Lost, IReadOnlyList<string> Keeps, bool IsPublic);
+
+public sealed record RenewResult(bool Ok, string OldRepo, IReadOnlyList<string> Log);
+
+public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessResult>>? gh = null, Func<GitHubRepoRef, string>? url = null)
+{
+    public const string OldSuffix = "-old-to-delete";
+    public const string NewSuffix = "-clean-copy";
+    private readonly Func<string[], CancellationToken, Task<ProcessResult>> _gh = gh ?? ((args, ct) => Proc.RunAsync("gh", null, args, ct));
+    private readonly Func<GitHubRepoRef, string> _url = url ?? (r => r.Url + ".git");
+    private readonly List<string> _log = [];
+
+    private sealed record Release(string Tag, string Title, string Body, bool Draft, bool Prerelease, IReadOnlyList<string> Assets);
+
+    public async Task<RenewPlan> PlanAsync(ProjectInfo p, CancellationToken ct)
+    {
+        var blocks = new List<string>();
+        var lost = new List<string>();
+        var keeps = new List<string>();
+        if (p.GitHub is not { } repo) return new RenewPlan(false, ["not a GitHub repository"], [], [], false);
+        using var info = await JsonAsync($"repos/{repo.FullName}", ct);
+        var root = info.RootElement;
+        if (!root.GetProperty("name").GetString()!.Equals(repo.Name, StringComparison.Ordinal))
+            blocks.Add($"GitHub calls it {root.GetProperty("name").GetString()}: correct the origin address first");
+        var branch = Text(root, "default_branch");
+        var isPublic = Text(root, "visibility") == "public";
+        if (Flag(root, "fork")) blocks.Add("it is a fork: the old commits also live in the parent repository");
+        if (Number(root, "forks_count") > 0) blocks.Add($"{Number(root, "forks_count")} fork(s) exist: old commits live on in them");
+        if (Number(root, "stargazers_count") > 0) blocks.Add($"{Number(root, "stargazers_count")} star(s) would be lost");
+        if (Flag(root, "has_pages")) blocks.Add("it has a GitHub Pages site");
+        foreach (var (what, path, filter) in new[]
+                 {
+                     ("issue(s)", $"repos/{repo.FullName}/issues?state=all&per_page=100", ".[] | select(.pull_request == null) | .number"),
+                     ("Actions secret(s)", $"repos/{repo.FullName}/actions/secrets", ".secrets[].name"),
+                     ("Actions variable(s)", $"repos/{repo.FullName}/actions/variables", ".variables[].name"),
+                     ("webhook(s)", $"repos/{repo.FullName}/hooks", ".[].id"),
+                     ("deploy key(s)", $"repos/{repo.FullName}/keys", ".[].id"),
+                     ("other collaborator(s)", $"repos/{repo.FullName}/collaborators", $".[] | select(.login != \"{repo.Owner}\") | .login"),
+                 })
+        {
+            var count = (await LinesAsync(path, filter, ct)).Count;
+            if (count > 0) blocks.Add($"{count} {what} cannot be copied");
+        }
+        foreach (var suffix in new[] { OldSuffix, NewSuffix })
+            if ((await _gh(["api", $"repos/{repo.FullName}{suffix}", "--jq", ".name"], ct)) is { Ok: true } other && other.StdOut.Trim() == repo.Name + suffix)
+                blocks.Add($"{repo.Name}{suffix} already exists on GitHub: finish or delete it first");
+
+        var pulls = (await LinesAsync($"repos/{repo.FullName}/pulls?state=all&per_page=100", ".[].number", ct)).Count;
+        if (pulls > 0) lost.Add($"{pulls} pull request(s)");
+        var releases = await ReleasesAsync(repo, ct);
+        if (releases.Count > 0) lost.Add("the dates and download counts of the releases");
+        keeps.Add($"branch {branch}");
+        if (releases.Count > 0) keeps.Add($"{releases.Count} release(s) with {releases.Sum(r => r.Assets.Count)} file(s)");
+
+        var remote = await TipsAsync(p.Path, repo, ct);
+        var local = await LocalTipsAsync(p.Path, ct);
+        if (!remote.TryGetValue("refs/heads/" + branch, out var tip)) blocks.Add($"branch {branch} is not on GitHub");
+        else if (!local.TryGetValue("refs/heads/" + branch, out var here) || here != tip) blocks.Add($"{branch} here and on GitHub differ: push or pull first");
+        foreach (var (name, sha) in remote.Where(r => r.Key.StartsWith("refs/tags/", StringComparison.Ordinal)))
+            if (!local.TryGetValue(name, out var mine) || mine != sha) blocks.Add($"{name} here and on GitHub differ");
+        foreach (var name in remote.Keys.Where(n => n.StartsWith("refs/heads/", StringComparison.Ordinal) && n != "refs/heads/" + branch))
+            if (name.StartsWith("refs/heads/dependabot/", StringComparison.Ordinal)) lost.Add($"{name["refs/heads/".Length..]} (the update bot makes it again)");
+            else blocks.Add($"{name} is a second branch on GitHub: merge or delete it first");
+        foreach (var r in releases.Where(r => !r.Draft && !remote.ContainsKey("refs/tags/" + r.Tag))) blocks.Add($"release {r.Tag} has no tag");
+        return new RenewPlan(blocks.Count == 0, blocks, lost, keeps, isPublic);
+    }
+
+    public async Task<RenewResult> RunAsync(ProjectInfo p, CancellationToken ct)
+    {
+        var plan = await PlanAsync(p, ct);
+        if (!plan.Ready || p.GitHub is not { } repo) return new RenewResult(false, "", plan.Blocks);
+        var fresh = new GitHubRepoRef(repo.Owner, repo.Name + NewSuffix);
+        var old = new GitHubRepoRef(repo.Owner, repo.Name + OldSuffix);
+        var temp = Path.Combine(Path.GetTempPath(), "sanitization-renew-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            using var info = await JsonAsync($"repos/{repo.FullName}", ct);
+            var root = info.RootElement;
+            var branch = Text(root, "default_branch");
+            var releases = await ReleasesAsync(repo, ct);
+            var latest = (await _gh(["api", $"repos/{repo.FullName}/releases/latest", "--jq", ".tag_name"], ct)) is { Ok: true } l ? l.StdOut.Trim() : "";
+            for (var i = 0; i < releases.Count; i++)
+            {
+                var folder = Directory.CreateDirectory(Path.Combine(temp, i.ToString())).FullName;
+                if (releases[i].Assets.Count == 0) continue;
+                await MustAsync(ct, "release", "download", releases[i].Tag, "--repo", repo.FullName, "--dir", folder);
+                if (Directory.GetFiles(folder).Length != releases[i].Assets.Count) throw new InvalidOperationException($"not every file of release {releases[i].Tag} was downloaded");
+            }
+            var rules = new List<string>();
+            foreach (var id in await LinesAsync($"repos/{repo.FullName}/rulesets", ".[].id", ct))
+            {
+                var file = Path.Combine(temp, $"ruleset-{id}.json");
+                await File.WriteAllTextAsync(file, await MustAsync(ct, "api", $"repos/{repo.FullName}/rulesets/{id}", "--jq", "{name,target,enforcement,conditions,rules,bypass_actors}"), ct);
+                rules.Add(file);
+            }
+
+            await MustAsync(ct, "repo", "create", fresh.FullName, plan.IsPublic ? "--public" : "--private", "--description", Text(root, "description"));
+            _log.Add($"made {fresh.FullName}");
+            var tags = (await TipsAsync(p.Path, repo, ct)).Where(t => t.Key.StartsWith("refs/tags/", StringComparison.Ordinal)).Select(t => t.Key).ToList();
+            var heads = "refs/heads/" + branch;
+            if ((await Git.TryOutAsync(p.Path, ct, "lfs", "ls-files", "--all", "--name-only")).Trim().Length > 0)
+                await PushAsync(p.Path, ct, ["lfs", "push", "--all", _url(fresh), .. tags.Prepend(heads)]);
+            await PushAsync(p.Path, ct, "push", _url(fresh), $"{heads}:{heads}");
+            if (tags.Count > 0) await PushAsync(p.Path, ct, ["push", _url(fresh), .. tags.Select(t => $"{t}:{t}")]);
+            _log.Add($"uploaded {branch} and {tags.Count} tag(s)");
+
+            for (var i = releases.Count - 1; i >= 0; i--)
+            {
+                var r = releases[i];
+                var notes = Path.Combine(temp, $"notes-{i}.md");
+                await File.WriteAllTextAsync(notes, r.Body, ct);
+                List<string> args = ["release", "create", r.Tag, .. Directory.GetFiles(Path.Combine(temp, i.ToString())), "--repo", fresh.FullName, "--title", r.Title, "--notes-file", notes,
+                    "--latest=" + (r.Tag == latest ? "true" : "false")];
+                if (r.Draft) args.Add("--draft"); else args.Add("--verify-tag");
+                if (r.Prerelease) args.Add("--prerelease");
+                await MustAsync(ct, [.. args]);
+            }
+            if (releases.Count > 0) _log.Add($"copied {releases.Count} release(s)");
+            foreach (var file in rules) await MustAsync(ct, "api", "-X", "POST", $"repos/{fresh.FullName}/rulesets", "--input", file);
+            await MustAsync(ct, "api", "-X", "PATCH", $"repos/{fresh.FullName}", "-F", $"has_issues={Lower(root, "has_issues")}", "-F", $"has_wiki={Lower(root, "has_wiki")}",
+                "-F", $"has_projects={Lower(root, "has_projects")}", "-f", "homepage=" + Text(root, "homepage"), "-f", "default_branch=" + branch);
+            var topics = root.TryGetProperty("topics", out var t2) && t2.ValueKind == JsonValueKind.Array ? t2.EnumerateArray().Select(x => x.GetString()!).ToList() : [];
+            if (topics.Count > 0) await MustAsync(ct, ["repo", "edit", fresh.FullName, .. topics.SelectMany(t => new[] { "--add-topic", t })]);
+            if ((await _gh(["api", $"repos/{repo.FullName}/vulnerability-alerts"], ct)).Ok) await MustAsync(ct, "api", "-X", "PUT", $"repos/{fresh.FullName}/vulnerability-alerts");
+
+            await VerifyAsync(p, repo, fresh, branch, releases, ct);
+            await MustAsync(ct, "api", "-X", "PATCH", $"repos/{repo.FullName}", "-f", "name=" + old.Name);
+            _log.Add($"renamed the old one to {old.Name}");
+            var swapped = await _gh(["api", "-X", "PATCH", $"repos/{fresh.FullName}", "-f", "name=" + repo.Name], ct);
+            if (!swapped.Ok)
+            {
+                await MustAsync(ct, "api", "-X", "PATCH", $"repos/{old.FullName}", "-f", "name=" + repo.Name);
+                throw new InvalidOperationException("the clean copy could not take the name, so the old one got it back: " + swapped.StdErr.Trim());
+            }
+            if (plan.IsPublic) await MustAsync(ct, "api", "-X", "PATCH", $"repos/{old.FullName}", "-F", "private=true");
+            _log.Add($"{repo.FullName} is now the clean copy");
+            await Git.RunAsync(p.Path, ct, "fetch", "--prune", "origin");
+            return new RenewResult(true, old.FullName, _log);
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or JsonException)
+        {
+            _log.Add("stopped: " + e.Message);
+            return new RenewResult(false, "", _log);
+        }
+        finally
+        {
+            try { Directory.Delete(temp, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private async Task VerifyAsync(ProjectInfo p, GitHubRepoRef repo, GitHubRepoRef fresh, string branch, List<Release> releases, CancellationToken ct)
+    {
+        var before = await TipsAsync(p.Path, repo, ct);
+        var after = await TipsAsync(p.Path, fresh, ct);
+        foreach (var (name, sha) in before.Where(t => t.Key == "refs/heads/" + branch || t.Key.StartsWith("refs/tags/", StringComparison.Ordinal)))
+            if (!after.TryGetValue(name, out var got) || got != sha) throw new InvalidOperationException($"{name} did not arrive in the clean copy");
+        var copied = await ReleasesAsync(fresh, ct);
+        foreach (var r in releases)
+            if (copied.FirstOrDefault(c => c.Tag == r.Tag) is not { } c || !c.Assets.Order().SequenceEqual(r.Assets.Order())) throw new InvalidOperationException($"release {r.Tag} did not arrive complete");
+        _log.Add("checked: branch, tags and release files are the same in the clean copy");
+    }
+
+    private async Task<List<Release>> ReleasesAsync(GitHubRepoRef repo, CancellationToken ct)
+    {
+        using var doc = await JsonAsync($"repos/{repo.FullName}/releases?per_page=100", ct);
+        return doc.RootElement.EnumerateArray().Select(r => new Release(Text(r, "tag_name"), Text(r, "name"), Text(r, "body"), Flag(r, "draft"), Flag(r, "prerelease"),
+            r.GetProperty("assets").EnumerateArray().Select(a => $"{Text(a, "name")}:{Number(a, "size")}").ToList())).ToList();
+    }
+
+    private async Task<Dictionary<string, string>> TipsAsync(string path, GitHubRepoRef repo, CancellationToken ct)
+    {
+        var r = await Git.RunAsync(path, ct, "ls-remote", "--refs", _url(repo), "refs/heads/*", "refs/tags/*");
+        if (!r.Ok) throw new InvalidOperationException("GitHub did not list the branches: " + r.StdErr.Trim());
+        return Tips(r.StdOut, '\t');
+    }
+
+    private static async Task<Dictionary<string, string>> LocalTipsAsync(string path, CancellationToken ct) =>
+        Tips(await Git.OutAsync(path, ct, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags"), ' ');
+
+    private static Dictionary<string, string> Tips(string text, char separator) => text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        .Select(l => l.Trim().Split(separator, 2)).Where(x => x.Length == 2).ToDictionary(x => x[1], x => x[0], StringComparer.Ordinal);
+
+    private static async Task PushAsync(string path, CancellationToken ct, params string[] args)
+    {
+        var r = await Git.RunAsync(path, ct, args);
+        if (!r.Ok) throw new InvalidOperationException("upload failed: " + (r.StdOut + "\n" + r.StdErr).Trim());
+    }
+
+    private async Task<List<string>> LinesAsync(string path, string filter, CancellationToken ct) =>
+        (await MustAsync(ct, "api", path, "--paginate", "--jq", filter)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+    private async Task<JsonDocument> JsonAsync(string path, CancellationToken ct) => JsonDocument.Parse(await MustAsync(ct, "api", path));
+
+    private async Task<string> MustAsync(CancellationToken ct, params string[] args)
+    {
+        var r = await _gh(args, ct);
+        return r.Ok ? r.StdOut : throw new InvalidOperationException($"gh {string.Join(' ', args.Take(4))}: {r.StdErr.Trim()}");
+    }
+
+    private static string Text(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+    private static bool Flag(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+    private static string Lower(JsonElement e, string name) => Flag(e, name) ? "true" : "false";
+    private static long Number(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : 0;
+}
