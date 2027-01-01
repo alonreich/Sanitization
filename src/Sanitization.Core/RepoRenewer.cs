@@ -47,7 +47,7 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
         }
         foreach (var suffix in new[] { OldSuffix, NewSuffix })
             if (await ExistsAsync(new GitHubRepoRef(repo.Owner, repo.Name + suffix), ct)
-                && !(suffix == NewSuffix && await IsEmptyAsync(p.Path, new GitHubRepoRef(repo.Owner, repo.Name + suffix), isPublic, ct)))
+                && !(suffix == NewSuffix && await IsUnfinishedAsync(p.Path, repo, new GitHubRepoRef(repo.Owner, repo.Name + suffix), isPublic, ct)))
                 blocks.Add($"{repo.Name}{suffix} already exists on GitHub: finish or delete it first");
 
         var pulls = (await LinesAsync($"repos/{repo.FullName}/pulls?state=all&per_page=100", ".[].number", ct)).Count;
@@ -63,6 +63,10 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
         else if (!local.TryGetValue("refs/heads/" + branch, out var here) || here != tip) blocks.Add($"{branch} here and on GitHub differ: push or pull first");
         foreach (var (name, sha) in remote.Where(r => r.Key.StartsWith("refs/tags/", StringComparison.Ordinal)))
             if (!local.TryGetValue(name, out var mine) || mine != sha) blocks.Add($"{name} here and on GitHub differ");
+        if (blocks.Count == 0)
+            foreach (var (name, moved) in await MovedTagsAsync(p.Path, remote, branch, ct))
+                if (moved.Length == 0) blocks.Add($"{name} holds commits that are not in {branch}, and {branch} has no copy of its commit");
+                else keeps.Add($"{name["refs/tags/".Length..]}, moved from the old commits to the same commit in {branch} ({moved[..10]})");
         foreach (var name in remote.Keys.Where(n => n.StartsWith("refs/heads/", StringComparison.Ordinal) && n != "refs/heads/" + branch))
             if (name.StartsWith("refs/heads/dependabot/", StringComparison.Ordinal)) lost.Add($"{name["refs/heads/".Length..]} (the update bot makes it again)");
             else blocks.Add($"{name} is a second branch on GitHub: merge or delete it first");
@@ -109,10 +113,11 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
             _log.Add($"made {fresh.FullName}");
             var tags = (await TipsAsync(p.Path, repo, ct)).Where(t => t.Key.StartsWith("refs/tags/", StringComparison.Ordinal)).Select(t => t.Key).ToList();
             var heads = "refs/heads/" + branch;
+            var moved = await MovedTagsAsync(p.Path, await TipsAsync(p.Path, repo, ct), branch, ct);
             if (largeFiles)
-                await PushAsync(p.Path, ct, ["lfs", "push", "--all", _url(fresh), .. tags.Prepend(heads)]);
+                await PushAsync(p.Path, ct, ["lfs", "push", "--all", _url(fresh), .. tags.Except(moved.Keys).Prepend(heads)]);
             await PushAsync(p.Path, ct, "push", _url(fresh), $"{heads}:{heads}");
-            if (tags.Count > 0) await PushAsync(p.Path, ct, ["push", _url(fresh), .. tags.Select(t => $"{t}:{t}")]);
+            if (tags.Count > 0) await PushAsync(p.Path, ct, ["push", _url(fresh), .. tags.Select(t => $"{moved.GetValueOrDefault(t, t)}:{t}")]);
             _log.Add($"uploaded {branch} and {tags.Count} tag(s)");
 
             for (var i = releases.Count - 1; i >= 0; i--)
@@ -134,7 +139,7 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
             if (topics.Count > 0) await MustAsync(ct, ["repo", "edit", fresh.FullName, .. topics.SelectMany(t => new[] { "--add-topic", t })]);
             if ((await _gh(["api", $"repos/{repo.FullName}/vulnerability-alerts"], ct)).Ok) await MustAsync(ct, "api", "-X", "PUT", $"repos/{fresh.FullName}/vulnerability-alerts");
 
-            await VerifyAsync(p, repo, fresh, branch, releases, ct);
+            await VerifyAsync(p, repo, fresh, branch, releases, moved, ct);
             await MustAsync(ct, "api", "-X", "PATCH", $"repos/{repo.FullName}", "-f", "name=" + old.Name);
             _log.Add($"renamed the old one to {old.Name}");
             var swapped = await _gh(["api", "-X", "PATCH", $"repos/{fresh.FullName}", "-f", "name=" + repo.Name], ct);
@@ -145,6 +150,7 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
             }
             _log.Add($"{repo.FullName} is now the clean copy");
             await Git.RunAsync(p.Path, ct, "fetch", "--prune", "origin");
+            if (moved.Count > 0) await Git.RunAsync(p.Path, ct, ["fetch", "--force", "origin", .. moved.Keys.Select(t => $"+{t}:{t}")]);
             return new RenewResult(true, old.FullName, _log);
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or JsonException)
@@ -170,8 +176,8 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
             if (Text(now.RootElement, "name") != repo.Name) return (false, $"{repo.FullName} does not exist: nothing deleted");
             var branch = Text(now.RootElement, "default_branch");
             var tips = await TipsAsync(p.Path, repo, ct);
-            foreach (var (name, sha) in (await TipsAsync(p.Path, old, ct)).Where(t => t.Key.StartsWith("refs/tags/", StringComparison.Ordinal)))
-                if (!tips.TryGetValue(name, out var got) || got != sha) return (false, $"{name} is missing in {repo.FullName}: nothing deleted");
+            foreach (var name in (await TipsAsync(p.Path, old, ct)).Keys.Where(t => t.StartsWith("refs/tags/", StringComparison.Ordinal)))
+                if (!tips.ContainsKey(name)) return (false, $"{name} is missing in {repo.FullName}: nothing deleted");
             if (!tips.TryGetValue("refs/heads/" + branch, out var tip) || !(await LocalTipsAsync(p.Path, ct)).ContainsValue(tip)) return (false, $"{branch} differs from this PC: nothing deleted");
             var copied = (await ReleasesAsync(repo, ct)).Select(r => r.Tag).ToHashSet(StringComparer.Ordinal);
             if ((await ReleasesAsync(old, ct)).FirstOrDefault(r => !copied.Contains(r.Tag)) is { } missing) return (false, $"release {missing.Tag} is missing in {repo.FullName}: nothing deleted");
@@ -183,12 +189,12 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
         catch (InvalidOperationException e) { return (false, e.Message); }
     }
 
-    private async Task VerifyAsync(ProjectInfo p, GitHubRepoRef repo, GitHubRepoRef fresh, string branch, List<Release> releases, CancellationToken ct)
+    private async Task VerifyAsync(ProjectInfo p, GitHubRepoRef repo, GitHubRepoRef fresh, string branch, List<Release> releases, Dictionary<string, string> moved, CancellationToken ct)
     {
         var before = await TipsAsync(p.Path, repo, ct);
         var after = await TipsAsync(p.Path, fresh, ct);
         foreach (var (name, sha) in before.Where(t => t.Key == "refs/heads/" + branch || t.Key.StartsWith("refs/tags/", StringComparison.Ordinal)))
-            if (!after.TryGetValue(name, out var got) || got != sha) throw new InvalidOperationException($"{name} did not arrive in the clean copy");
+            if (!after.TryGetValue(name, out var got) || got != moved.GetValueOrDefault(name, sha)) throw new InvalidOperationException($"{name} did not arrive in the clean copy");
         var copied = await ReleasesAsync(fresh, ct);
         foreach (var r in releases)
             if (copied.FirstOrDefault(c => c.Tag == r.Tag) is not { } c || !c.Assets.Order().SequenceEqual(r.Assets.Order())) throw new InvalidOperationException($"release {r.Tag} did not arrive complete");
@@ -198,10 +204,28 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
     private async Task<bool> ExistsAsync(GitHubRepoRef repo, CancellationToken ct) =>
         await _gh(["api", $"repos/{repo.FullName}", "--jq", ".name"], ct) is { Ok: true } r && r.StdOut.Trim() == repo.Name;
 
-    private async Task<bool> IsEmptyAsync(string path, GitHubRepoRef repo, bool isPublic, CancellationToken ct)
+    private async Task<bool> IsUnfinishedAsync(string path, GitHubRepoRef repo, GitHubRepoRef copy, bool isPublic, CancellationToken ct)
     {
-        using var info = await JsonAsync($"repos/{repo.FullName}", ct);
-        return Text(info.RootElement, "visibility") == "public" == isPublic && (await TipsAsync(path, repo, ct)).Count == 0 && (await ReleasesAsync(repo, ct)).Count == 0;
+        using var info = await JsonAsync($"repos/{copy.FullName}", ct);
+        if (Text(info.RootElement, "visibility") == "public" != isPublic || (await ReleasesAsync(copy, ct)).Count > 0) return false;
+        var tips = await TipsAsync(path, repo, ct);
+        return (await TipsAsync(path, copy, ct)).All(t => tips.TryGetValue(t.Key, out var sha) && sha == t.Value);
+    }
+
+    private static async Task<Dictionary<string, string>> MovedTagsAsync(string path, Dictionary<string, string> remote, string branch, CancellationToken ct)
+    {
+        var moved = new Dictionary<string, string>(StringComparer.Ordinal);
+        var head = "refs/heads/" + branch;
+        string[] lines = [];
+        foreach (var tag in remote.Keys.Where(t => t.StartsWith("refs/tags/", StringComparison.Ordinal)))
+        {
+            if ((await Git.RunAsync(path, ct, "merge-base", "--is-ancestor", tag + "^{commit}", head)).Ok) continue;
+            if (lines.Length == 0) lines = (await Git.OutAsync(path, ct, "log", "--format=%H %at %s", head)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            var wanted = (await Git.OutAsync(path, ct, "log", "-1", "--format=%at %s", tag)).Trim();
+            var same = lines.Where(l => l[41..].Trim() == wanted).ToList();
+            moved[tag] = same.Count == 1 ? same[0][..40] : "";
+        }
+        return moved;
     }
 
     private async Task<List<Release>> ReleasesAsync(GitHubRepoRef repo, CancellationToken ct)

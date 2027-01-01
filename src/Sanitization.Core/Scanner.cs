@@ -221,6 +221,8 @@ public sealed partial class Scanner(RuleSet rules)
         if (_p.OriginUrl.Length > 0) await CheckRemoteAsync(ct);
     }
 
+    private string[] _remoteRevs = ["--remotes"];
+
     public static readonly TimeSpan RemoteCheckTimeout = TimeSpan.FromSeconds(20);
 
     private async Task CheckRemoteAsync(CancellationToken ct)
@@ -257,6 +259,7 @@ public sealed partial class Scanner(RuleSet rules)
         foreach (var tag in SplitLines(await Git.TryOutAsync(_p.Path, ct, "for-each-ref", "--format=%(objectname)", "refs/tags"))) known.Add(tag);
         _p.RemoteUnseenRefs = tips.Values.Count(sha => !known.Contains(sha));
         _p.RemoteCheck = _p.RemoteUnseenRefs > 0 ? "unseen" : "ok";
+        _remoteRevs = ["--remotes", .. tips.Where(t => t.Key.StartsWith("refs/tags/", StringComparison.Ordinal) && known.Contains(t.Value)).Select(t => t.Value)];
     }
 
     private async Task<List<(string Rel, FileState State)>> ListWorkingTreeAsync(CancellationToken ct)
@@ -594,7 +597,7 @@ public sealed partial class Scanner(RuleSet rules)
     private async Task ScanCommitsAsync(CancellationToken ct, string[]? only = null, bool zones = false)
     {
         var local = new HashSet<string>(SplitLines(await Git.TryOutAsync(_p.Path, ct, "rev-list", "--exclude=refs/remotes/*", "--all")), StringComparer.Ordinal);
-        var remote = new HashSet<string>(SplitLines(await Git.TryOutAsync(_p.Path, ct, "rev-list", "--remotes")), StringComparer.Ordinal);
+        var remote = new HashSet<string>(SplitLines(await Git.TryOutAsync(_p.Path, ct, ["rev-list", .. _remoteRevs])), StringComparer.Ordinal);
         var range = only ?? ["--all"];
         var log = await Git.TryOutAsync(_p.Path, ct, ["log", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%aI%x00%cI%x00%B%x1e", .. range]);
         foreach (var rec in log.Split('\x1e'))
@@ -640,7 +643,7 @@ public sealed partial class Scanner(RuleSet rules)
     private async Task ScanHistoryAsync(IProgress<(string, int, int)>? progress, CancellationToken ct)
     {
         var local = ParseObjects(await Git.TryOutAsync(_p.Path, ct, "rev-list", "--objects", "--exclude=refs/remotes/*", "--all"));
-        var remote = ParseObjects(await Git.TryOutAsync(_p.Path, ct, "rev-list", "--objects", "--remotes"));
+        var remote = ParseObjects(await Git.TryOutAsync(_p.Path, ct, ["rev-list", "--objects", .. _remoteRevs]));
         await ScanObjectsAsync(local, remote, progress, ct);
     }
 

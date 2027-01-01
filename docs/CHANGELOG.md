@@ -3,6 +3,7 @@
 ## Unreleased
 ### What's new for you
 - New: removes old commits from GitHub for you. `ai-sanitize renew-repo` makes a clean copy of the project there, checks it and swaps the names. It shows the plan first, keeps private projects private and public ones public, and deletes the old copy only when you ask for it.
+- The scan now also says so when GitHub shows private data only through an old version tag.
 - Names of game clips (ending in `.DVR.mp4`) no longer count as a leak.
 - Fewer false alarms: GitHub's support address, and everyday words taken for your organisation because of files that were never committed.
 - New: finds old commits that GitHub still shows after you erased them from your history, and lists what is inside them.

@@ -85,6 +85,25 @@ public class LeftoverTests
     }
 
     [Fact]
+    public async Task What_only_a_tag_holds_on_the_server_counts_as_on_the_server()
+    {
+        using var bare = new TestRepo(false);
+        bare.Git("init", "-q", "--bare", "-b", "main");
+        using var repo = new TestRepo();
+        repo.Write("a.txt", "a");
+        repo.Commit("first");
+        repo.Git("remote", "add", "origin", bare.Path);
+        repo.Git("push", "-q", "origin", "main");
+        repo.Write("notes.md", "mail " + Fakes.PersonalEmail + "\n");
+        repo.Commit("second");
+        repo.Git("tag", "-a", "v1", "-m", "one");
+        repo.Git("reset", "-q", "--hard", "HEAD~1");
+        Assert.False(Assert.Single((await Scan(repo)).Findings, f => f.Value == Fakes.PersonalEmail).OnRemote);
+        repo.Git("push", "-q", "origin", "v1");
+        Assert.True(Assert.Single((await Scan(repo)).Findings, f => f.Value == Fakes.PersonalEmail).OnRemote);
+    }
+
+    [Fact]
     public async Task Harmless_old_commits_are_only_a_low_row_and_removed_ones_are_no_row()
     {
         var (bare, repo, lost) = ForcePushedAway("b.txt", "nothing private");

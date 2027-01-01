@@ -132,7 +132,7 @@ public sealed class RepoRenewerTests : IDisposable
     }
 
     [Fact]
-    public async Task An_empty_clean_copy_of_an_earlier_try_is_used_and_a_filled_one_is_refused()
+    public async Task An_unfinished_clean_copy_is_used_and_any_other_one_is_refused()
     {
         Create("o/app" + RepoRenewer.NewSuffix, "private");
         Assert.True((await Renewer().PlanAsync(_project, CancellationToken.None)).Ready);
@@ -140,7 +140,32 @@ public sealed class RepoRenewerTests : IDisposable
         Assert.False((await Renewer().PlanAsync(_project, CancellationToken.None)).Ready);
         _hub["o/app" + RepoRenewer.NewSuffix].Info["visibility"] = "private";
         _repo.Git("push", "-q", _hub["o/app" + RepoRenewer.NewSuffix].Bare.Path, "main");
+        Assert.True((await Renewer().PlanAsync(_project, CancellationToken.None)).Ready);
+        _repo.Git("push", "-q", _hub["o/app" + RepoRenewer.NewSuffix].Bare.Path, "main:refs/heads/other");
         Assert.False((await Renewer().PlanAsync(_project, CancellationToken.None)).Ready);
+    }
+
+    [Fact]
+    public async Task A_tag_on_old_commits_moves_to_the_same_commit_in_the_clean_history()
+    {
+        var old = _repo.Git("rev-parse", "v1").Trim();
+        _repo.Git("commit", "-q", "--amend", "--allow-empty", "--no-edit", "--author", "Other <other@example.com>");
+        var clean = _repo.Git("rev-parse", "main").Trim();
+        Assert.NotEqual(old, clean);
+        _repo.Git("push", "-q", "--force", "origin", "main");
+
+        var r = await Renewer().RunAsync(_project, CancellationToken.None);
+        Assert.True(r.Ok, string.Join("\n", r.Log));
+        Assert.Equal(clean, _hub["o/app"].Bare.Git("rev-parse", "v1").Trim());
+        Assert.DoesNotContain(old, _hub["o/app"].Bare.Git("rev-list", "--all"));
+    }
+
+    [Fact]
+    public async Task A_tag_on_old_commits_without_a_clean_twin_stops_everything()
+    {
+        _repo.Git("commit", "-q", "--amend", "--allow-empty", "-m", "another text");
+        _repo.Git("push", "-q", "--force", "origin", "main");
+        Assert.Contains((await Renewer().PlanAsync(_project, CancellationToken.None)).Blocks, b => b.Contains("v1"));
     }
 
     [Fact]
