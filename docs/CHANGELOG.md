@@ -49,6 +49,7 @@
 - Logs and test reports (TRX, `.log`) that name your PC, user or folders are one row per project instead of three
   rows per file, and the fix deletes them (they are rebuilt next run) instead of moving them to the vault.
 ### Technical
+- Shared agent rules are shorter: for exit codes 4, 5 and 6 they point to the instructions that `test-gate` prints.
 - `MsiPackage` unpacks cabinets with the hidden console tools `tar.exe` (then `expand.exe`) instead of `extrac32.exe`, which showed a progress window.
 - `leak-check.yml` builds `ai-sanitize` from the newest Sanitization source instead of downloading a release, fails when it cannot be built, hides found values in the log and runs once per commit (a newer push no longer cancels it). The GitHub repository is renamed from `Sanitize` to `Sanitization`.
 - GitHub: a push that changes only `*.md`, `docs/**/*.md` or `developer_tools/test-window.json` no longer starts the tests (`paths-ignore`). `release.requiredChecks` in `build/app.json` names the checks a release needs; after such a push the shared `build/RepoBuild` uses the checks of the last code change. `Run_Tests.cmd github` waits for the checks after a push (`AGENTS.md` step 9).
