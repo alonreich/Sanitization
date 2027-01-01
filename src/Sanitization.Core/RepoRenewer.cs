@@ -150,7 +150,7 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
             }
             _log.Add($"{repo.FullName} is now the clean copy");
             await Git.RunAsync(p.Path, ct, "fetch", "--prune", "origin");
-            if (moved.Count > 0) await Git.RunAsync(p.Path, ct, ["fetch", "--force", "origin", .. moved.Keys.Select(t => $"+{t}:{t}")]);
+            foreach (var (tag, commit) in moved) await Git.OutAsync(p.Path, ct, "update-ref", tag, commit);
             return new RenewResult(true, old.FullName, _log);
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or JsonException)

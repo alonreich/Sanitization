@@ -158,6 +158,7 @@ public sealed class RepoRenewerTests : IDisposable
         Assert.True(r.Ok, string.Join("\n", r.Log));
         Assert.Equal(clean, _hub["o/app"].Bare.Git("rev-parse", "v1").Trim());
         Assert.DoesNotContain(old, _hub["o/app"].Bare.Git("rev-list", "--all"));
+        Assert.Equal(clean, _repo.Git("rev-parse", "v1").Trim());
     }
 
     [Fact]
