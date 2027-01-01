@@ -62,7 +62,9 @@ public sealed class Finding
     public List<string> Folders { get; } = [];
     public List<string> Files { get; } = [];
 
-    public string Key => $"{(int)Kind}|{RelativePath}|{Value}";
+    public string Origin { get; init; } = "";
+
+    public string Key => (Origin.Length == 0 ? "" : Origin + "|") + $"{(int)Kind}|{RelativePath}|{Value}";
 
     public string Id => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
         System.Text.Encoding.UTF8.GetBytes(ProjectPath.ToLowerInvariant() + "|" + Key)))[..8].ToLowerInvariant();
@@ -96,7 +98,12 @@ public sealed class ProjectInfo
     public List<string> Notes { get; } = [];
     public string RemoteCheck { get; set; } = "none";
     public int RemoteUnseenRefs { get; set; }
-    public bool RemoteNotChecked => RemoteCheck == "unseen";
+    public string LeftoverCheck { get; set; } = "none";
+    public int OldCommitsOnGitHub { get; set; }
+    public bool RemoteNotChecked => RemoteCheck == "unseen" || LeftoverCheck == "not-checked";
+    public string NotCheckedText => RemoteCheck == "unseen"
+        ? $"the remote has {RemoteUnseenRefs} branch/tag tip(s) this PC never downloaded, so they were NOT checked. Run git fetch in this repo, then scan again."
+        : "old commits that GitHub may still show were NOT checked (GitHub could not be asked). Sign in with: gh auth login, then scan again.";
     public bool IsVault { get; init; }
     private string FolderName => System.IO.Path.GetFileName(Path.TrimEnd('\\', '/'));
     public string? VaultPath => TopLevelOnly || IsVault ? null

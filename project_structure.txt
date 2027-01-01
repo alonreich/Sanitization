@@ -36,8 +36,10 @@ CLI OUTPUT CONTRACT (format=1, stable; extend by adding fields, never rename)
   One record per line; fields "key=value" joined by " | "; newline/CR/tab/pipe inside values escaped as \n \r \t \|.
   SANITIZE  header: version, command, root, projects, critical/high/medium/low counts, seconds
   PROJECT   name, path, git(+branch), remote (github:owner/repo | other | none), uncommitted, unpushed_commits,
-            remote_only_commits, needs_push, remote_check (none | ok | unseen | unreachable)
-  NOT-CHECKED  replaces CLEAN when remote_check=unseen (remote has commits this PC never downloaded); scan exits 1
+            remote_only_commits, needs_push, remote_check (none | ok | unseen | unreachable),
+            old_commits_check (none | ok | found | not-checked), old_commits (commits GitHub serves that no branch or tag holds)
+  NOT-CHECKED  replaces CLEAN when remote_check=unseen (remote has commits this PC never downloaded) or
+            old_commits_check=not-checked (GitHub could not be asked); scan exits 1
   VAULT     the private-data folder (Projects_Sensitive_Data) inside the scan folder: expected, not scanned
   F         "  F <id8> | <SEVERITY> | <category> | value= | at=<path>:<lines> | where=file,history:N,commit-message:N,
             commit-author:N,git-remote-config,remote | state=tracked|untracked-not-committed|gitignored-never-committed|
@@ -168,6 +170,12 @@ LAYOUT
                          webpack header, minified) -> one "Generated script bundle" DeleteFiles row; in bundles generic rules are Low
                          and the infrastructure-dump / name-list checks are skipped. RuleSet.LocalFolderCategory: the project's parent folder
                          (MachineIdentity.ProjectParent), replacement ".."; Low when history-only or in ignored/untracked files.
+    Scanner.Leftovers.cs App leftovers as whole-file findings (cache / thumbnail / waveform paths, saved settings with last folders or
+                         window places, saved projects naming media files), recording names with date + time, disk folders (Low),
+                         screen-sized pictures (Low, look yourself), commit time zone (CommitIdentity -> UTC). Old commits on GitHub:
+                         SHAs from GitHubService.LeftoversAsync (activity list + refs/pull/*/head), fetched into a temp bare repo that
+                         is deleted after, scanned by an inner Scanner; rows have Finding.Origin = github-old-commits, no auto-fix.
+                         Tests inject ScanContext.LeftoverSource, never the network. Limit: LeftoverTimeout (3 min).
     HistoryRewriter.cs   refs that point at trees (tool snapshots) are rebuilt first in a private GIT_INDEX_FILE
                          (RewriteTreeRefsAsync), then git fast-export (refs except refs/remotes/* and refs/stash; signed tags/commits stripped) ->
                          in-memory filter (blob replacement, message replacement, identity rewrite, dropped paths) ->

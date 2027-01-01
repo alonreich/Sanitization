@@ -10,6 +10,7 @@ public sealed class ScanContext
 {
     public PlaceholderMap Placeholders { get; }
     public OrgTerms Orgs { get; }
+    public Func<ProjectInfo, CancellationToken, Task<GitHubLeftovers?>>? LeftoverSource { get; init; }
 
     public ScanContext(AppSettings settings)
     {

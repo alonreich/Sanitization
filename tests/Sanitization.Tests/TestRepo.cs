@@ -6,6 +6,7 @@ namespace Sanitization.Tests;
 internal sealed class TestRepo : IDisposable
 {
     public string Path { get; }
+    public string TimeZone { get; set; } = "UTC";
 
     public TestRepo(bool init = true)
     {
@@ -22,6 +23,7 @@ internal sealed class TestRepo : IDisposable
     public string Git(params string[] args)
     {
         var psi = new ProcessStartInfo("git") { WorkingDirectory = Path, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        psi.Environment["TZ"] = TimeZone;
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
         var o = p.StandardOutput.ReadToEnd();

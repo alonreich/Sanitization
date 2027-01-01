@@ -159,6 +159,7 @@ public sealed partial class Scanner
             catch { return; }
             data = LfsObject(data) ?? data;
             if (await ImageText.ReadAsync(data, c) is { } text) AddPictureText(text, img.Rel, img.State, inTree: true, false, false);
+            CheckScreenshot(data, img.Rel, img.State, inTree: true, false, false);
             var n = Interlocked.Increment(ref done);
             if (n % 10 == 0 || n == images.Count) progress?.Report(("Pictures", n, images.Count));
         });

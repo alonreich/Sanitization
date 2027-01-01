@@ -31,7 +31,7 @@ public static class Report
             sb.Append($"<h2>{E(r.Project.Name)}</h2><div class=\"muted\">{E(r.Project.Path)}{(r.Project.GitHub is null ? "" : " &middot; " + E(r.Project.GitHub.FullName))}</div>");
             if (r.Project.IsVault) { sb.Append("<p class=\"muted\">Your private vault: private files are expected here, not scanned.</p></div>"); continue; }
             if (r.Project.RemoteNotChecked)
-                sb.Append($"<p style=\"color:#f97316\">&#9888; The remote has {r.Project.RemoteUnseenRefs} branch/tag tip(s) this PC never downloaded, so they were NOT checked. Run git fetch, then scan again.</p>");
+                sb.Append($"<p style=\"color:#f97316\">&#9888; Not complete: {E(r.Project.NotCheckedText)}</p>");
             if (r.Findings.Count == 0) { sb.Append(r.Project.RemoteNotChecked ? "</div>" : "<p class=\"ok\">&#10004; Nothing found</p></div>"); continue; }
             foreach (var g in r.Findings.GroupBy(f => f.Severity).OrderBy(g => g.Key))
             {
@@ -145,6 +145,7 @@ public static class SeverityText
         if (f.HistoryVersions > 0) yield return $"Git history · {f.HistoryVersions} version{(f.HistoryVersions == 1 ? "" : "s")}";
         if (f.Kind == FindingKind.TextValue && f.CommitMessages.Count > 0) yield return $"Commit message ×{f.CommitMessages.Count}";
         if (f.OnRemote) yield return "On GitHub";
+        if (f.Origin.Length > 0) yield return "Old commits on GitHub";
         if (f.OnlyOnRemote) yield return "Removed here · push to finish";
     }
 }

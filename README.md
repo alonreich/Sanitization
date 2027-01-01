@@ -36,6 +36,7 @@ in **My private info**.
 📄 current files (committed, not-yet-committed, **and git-ignored** — they leak when you zip & share) ·
 🕘 every old commit, branch and tag · ✉️ commit messages & author e-mails · 🌍 what GitHub still has.
 
+Finds old commits GitHub still shows after a force-push, and what is inside them (needs `gh auth login`).
 Never says "clean" when GitHub has commits this PC never downloaded: it asks GitHub (read-only) and tells you to
 `git fetch` first.
 

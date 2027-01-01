@@ -399,6 +399,7 @@ public sealed class RuleSet
             _rules.Add(new Rule { Category = "Your Windows machine ID", Regex = new Regex(Heuristics.Bounded(id.MachineGuid), RegexOptions.IgnoreCase),
                 Severity = Severity.High, Why = "Uniquely identifies this Windows installation.", Replace = _ => "00000000-0000-0000-0000-000000000000", Binary = true });
         PersonalData.AddRules(_rules);
+        Leftovers.AddRules(_rules);
 
         BinaryRules = _rules.Where(r => r.Binary).ToList();
     }

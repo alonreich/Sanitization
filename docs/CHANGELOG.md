@@ -2,6 +2,12 @@
 
 ## Unreleased
 ### What's new for you
+- New: finds old commits that GitHub still shows after you erased them from your history, and lists what is inside them.
+- A project is no longer called clean when GitHub could not be asked about old commits.
+- New: finds what apps leave behind in a project: preview pictures, caches, saved projects, last used folders and window places.
+- New: finds recording and screenshot names that show what you recorded and when, and folder paths from someone's disk.
+- New: lists pictures as big as a whole screen, so you can look at them before you publish.
+- New: shows the time zone in your commits. Every history clean-up now changes it to UTC.
 - Tests no longer take you out of a game: while a game is open, tests that open windows wait. The AI agent gets their names, keeps them as unfinished work and runs them after you close the game.
 - While a game is open the other tests use only a quarter of the processor and make no sound; both come back when the game closes.
 - The test window leaves the screen your game is on and returns to its place afterwards.
@@ -49,6 +55,9 @@
 - Logs and test reports (TRX, `.log`) that name your PC, user or folders are one row per project instead of three
   rows per file, and the fix deletes them (they are rebuilt next run) instead of moving them to the vault.
 ### Technical
+- `Scanner.Leftovers.cs`: `ScanGitHubLeftoversAsync` takes SHAs from the GitHub activity list and `refs/pull/*/head`, fetches the ones no branch or tag holds into a temporary bare repo (project objects as alternates) and scans them; findings carry `Origin` = `github-old-commits` and have no automatic fix.
+- CLI adds `old_commits_check=` (none, ok, found, not-checked) and `old_commits=`; JSON adds `oldCommitsCheck` and `oldCommits`. `RemoteNotChecked` is also true for `not-checked`.
+- `Leftovers.Classify` / `CachePath` / `RecordingName` run on the working tree, history and the commit check; `HistoryRewriter.Plan.UtcDates` writes `+0000`.
 - Shared agent rules are shorter: for exit codes 4, 5 and 6 they point to the instructions that `test-gate` prints.
 - `MsiPackage` unpacks cabinets with the hidden console tools `tar.exe` (then `expand.exe`) instead of `extrac32.exe`, which showed a progress window.
 - `leak-check.yml` builds `ai-sanitize` from the newest Sanitization source instead of downloading a release, fails when it cannot be built, hides found values in the log and runs once per commit (a newer push no longer cancels it). The GitHub repository is renamed from `Sanitize` to `Sanitization`.

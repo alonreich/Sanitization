@@ -64,6 +64,21 @@ public static class GitHubService
         }
     }
 
+    public static async Task<GitHubLeftovers?> LeftoversAsync(ProjectInfo p, CancellationToken ct)
+    {
+        if (p.GitHub is not { } repo || string.IsNullOrEmpty(p.OriginUrl)) return null;
+        var info = await GetRepoAsync(repo, ct);
+        if (!info.Exists) return null;
+        var activity = await Proc.RunAsync("gh", null, ["api", $"repos/{repo.FullName}/activity?per_page=100", "--paginate", "--jq", ".[] | .before, .after"], ct);
+        if (!activity.Ok) return null;
+        var pulls = await Git.RunEnvAsync(p.Path, new Dictionary<string, string> { ["GCM_INTERACTIVE"] = "never", ["GIT_TERMINAL_PROMPT"] = "0" }, null, ct,
+            "ls-remote", "origin", "refs/pull/*/head");
+        if (!pulls.Ok) return null;
+        var shas = (activity.StdOut + "\n" + pulls.StdOut).Split('\n').Select(l => l.Split('\t')[0].Trim())
+            .Where(s => s.Length == 40 && s.All(char.IsAsciiHexDigit) && s.Any(c => c != '0')).Distinct(StringComparer.Ordinal).ToList();
+        return new GitHubLeftovers(shas, p.OriginUrl, info.Visibility.Equals("public", StringComparison.OrdinalIgnoreCase));
+    }
+
     public static string SettingsUrl(GitHubRepoRef r) => $"{r.Url}/settings";
     public static string ReleasesUrl(GitHubRepoRef r) => $"{r.Url}/releases";
     public static string NewRepoUrl(GitHubRepoRef r, string visibility) =>

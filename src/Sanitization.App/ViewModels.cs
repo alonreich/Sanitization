@@ -363,7 +363,7 @@ public sealed class ProjectViewModel : ViewModelBase
         Banners.Clear();
         var remote = Info.GitHub is not null ? "GitHub" : "the remote";
         if (Info.RemoteNotChecked)
-            Banners.Add(new BannerViewModel($"{remote} has commits this PC never downloaded, so they were NOT checked. Run \"git fetch\" in this repo, then scan again.", Palette.Warning, Palette.WarningText));
+            Banners.Add(new BannerViewModel("Not complete: " + Info.NotCheckedText, Palette.Warning, Palette.WarningText));
         if (Info.NeedsForcePush || AllItems.Any(i => i.Finding.OnlyOnRemote))
             Banners.Add(new BannerViewModel($"The history here is clean, but {remote} still has the old commits. Click \"{PushText}\" to finish.", Palette.Warning, Palette.WarningText));
         if (Info.HasUncommittedChanges && AllItems.Any(i => FixPlanner.TouchesHistory(i.Finding)))

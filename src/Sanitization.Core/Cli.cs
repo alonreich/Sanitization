@@ -38,7 +38,7 @@ public static class CliApp
         TEXT FORMAT (v1): one record per line, fields "key=value" separated by " | "; inside values newline/CR/tab/pipe are written as \n \r \t \| (backslashes are literal).
           SANITIZE  header      PROJECT  one per project      F  one finding      LOW  folded count
           NOTE      remark      RESULT   fix/push outcome     END  summary + exit code
-          NOT-CHECKED  the remote has commits this PC never downloaded (not scanned, so never called CLEAN; scan exits 1)
+          NOT-CHECKED  the remote has commits this PC never downloaded or GitHub could not be asked about old commits (never called CLEAN; scan exits 1)
           VAULT     the private-data folder (Projects_Sensitive_Data) inside the scan folder: expected, not scanned
         """;
 
@@ -208,10 +208,11 @@ public static class CliApp
         if (f.Kind == FindingKind.RemoteUrl) w.Add("git-remote-config");
         if (f.Kind == FindingKind.GitConfig) w.Add("git-config");
         if (f.OnRemote) w.Add("remote");
+        if (f.Origin.Length > 0) w.Add(f.Origin);
         return string.Join(",", w);
     }
 
-    internal static string State(Finding f) => f.FileState switch
+    internal static string State(Finding f) => f.Origin.Length > 0 ? f.Origin : f.FileState switch
     {
         FileState.Tracked => "tracked", FileState.Untracked => "untracked-not-committed", FileState.Ignored => "gitignored-never-committed",
         FileState.NotGit => "not-git", _ => f.InWorkingTree ? "file" : "history-only",
@@ -237,7 +238,7 @@ public static class CliApp
         var git = p.TopLevelOnly ? "loose-files" : p.IsGit ? $"yes | branch={Esc(p.Branch)}" : "no";
         return $"PROJECT {Esc(p.Name)} | path={Esc(p.Path)} | git={git} | remote={remote} | uncommitted={(p.HasUncommittedChanges ? "yes" : "no")}" +
                $" | unpushed_commits={p.LocalOnlyCommits} | remote_only_commits={p.RemoteOnlyCommits} | needs_push={(p.NeedsForcePush || p.LocalOnlyCommits > 0 ? "yes" : "no")}" +
-               $" | remote_check={p.RemoteCheck}";
+               $" | remote_check={p.RemoteCheck} | old_commits_check={p.LeftoverCheck} | old_commits={p.OldCommitsOnGitHub}";
     }
 
     private static void WriteText(TextWriter o, string cmd, string root, List<ProjectScanResult> results, TimeSpan elapsed, bool low, int exit)
@@ -250,7 +251,7 @@ public static class CliApp
             o.WriteLine(ProjectLine(r.Project));
             if (r.Project.IsVault) o.WriteLine("  VAULT your private-data folder: private files are expected here, not scanned");
             else if (r.Project.RemoteNotChecked)
-                o.WriteLine($"  NOT-CHECKED the remote has {r.Project.RemoteUnseenRefs} branch/tag tip(s) this PC never downloaded, so they were not scanned | next=git -C \"{r.Project.Path}\" fetch origin, then scan again");
+                o.WriteLine($"  NOT-CHECKED {Esc(r.Project.NotCheckedText)}");
             else if (r.Findings.Count == 0) o.WriteLine("  CLEAN");
             foreach (var f in r.Findings.Where(f => low || f.Severity != Severity.Low)) o.WriteLine(FindingLine(f));
             var lows = r.Findings.Count(f => f.Severity == Severity.Low);
@@ -273,7 +274,7 @@ public static class CliApp
             {
                 Name = r.Project.Name, Path = r.Project.Path, IsGit = r.Project.IsGit, Branch = r.Project.Branch, GitHub = r.Project.GitHub?.FullName,
                 Uncommitted = r.Project.HasUncommittedChanges, UnpushedCommits = r.Project.LocalOnlyCommits, RemoteOnlyCommits = r.Project.RemoteOnlyCommits,
-                Notes = r.Project.Notes, RemoteCheck = r.Project.RemoteCheck, RemoteUnseenRefs = r.Project.RemoteUnseenRefs, IsVault = r.Project.IsVault,
+                Notes = r.Project.Notes, RemoteCheck = r.Project.RemoteCheck, RemoteUnseenRefs = r.Project.RemoteUnseenRefs, OldCommitsCheck = r.Project.LeftoverCheck, OldCommits = r.Project.OldCommitsOnGitHub, IsVault = r.Project.IsVault,
                 Findings = r.Findings.Select(f => new JsonFinding
                 {
                     Id = f.Id, Severity = SevWord(f.Severity).ToLowerInvariant(), Category = f.Category, Value = f.Value, Path = f.RelativePath,
@@ -477,6 +478,8 @@ public sealed class JsonProject
     public int RemoteOnlyCommits { get; set; }
     public List<string> Notes { get; set; } = [];
     public string RemoteCheck { get; set; } = "none";
+    public string OldCommitsCheck { get; set; } = "none";
+    public int OldCommits { get; set; }
     public int RemoteUnseenRefs { get; set; }
     public bool IsVault { get; set; }
     public List<JsonFinding> Findings { get; set; } = [];

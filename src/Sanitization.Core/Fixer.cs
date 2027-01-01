@@ -55,6 +55,7 @@ public static class Fixer
                     if (f.Actions.HasFlag(FixActions.DropFromHistory)) drop.Add(f.RelativePath);
                     if (f.Actions.HasFlag(FixActions.RewriteIdentity) && f.Replacement is not null)
                     {
+                        if (f.Category == Leftovers.TimeZoneCategory) continue;
                         if (f.Value.Contains('@')) emails[f.Value] = f.Replacement;
                         else names[f.Value] = f.Replacement;
                     }
@@ -67,7 +68,7 @@ public static class Fixer
                 }
                 try
                 {
-                    await HistoryRewriter.RewriteAsync(p.Path, new HistoryRewriter.Plan(replacements, drop, emails, stripPhotos, names), progress, ct);
+                    await HistoryRewriter.RewriteAsync(p.Path, new HistoryRewriter.Plan(replacements, drop, emails, stripPhotos, names, UtcDates: true), progress, ct);
                     outcome.HistoryRewritten = true;
                     foreach (var (rel, bytes) in keep)
                     {

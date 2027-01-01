@@ -7,6 +7,12 @@ public static class FixPlanner
         var a = FixActions.None;
         string? noFix = null;
         var remoteWord = p.GitHub is not null ? "GitHub" : "the remote";
+        if (f.Origin == Leftovers.Origin)
+        {
+            f.Actions = FixActions.None;
+            f.FixDescription = f.NoFixReason = "Only GitHub can remove it: delete and recreate the repo (ai-sanitize recreate-guide) or ask GitHub Support. A push does not remove it.";
+            return;
+        }
         switch (f.Kind)
         {
             case FindingKind.TextValue:
@@ -102,7 +108,7 @@ public static class FixPlanner
         if (a.HasFlag(FixActions.Untrack)) parts.Add("stop tracking it (file stays on disk)");
         if (a.HasFlag(FixActions.AddToGitignore)) parts.Add("add to .gitignore");
         if (a.HasFlag(FixActions.DropFromHistory)) parts.Add("remove the file from git history");
-        if (a.HasFlag(FixActions.RewriteIdentity)) parts.Add(f.Value.Contains('@') ? "change the author e-mail in all commits" : "change the author name in all commits");
+        if (a.HasFlag(FixActions.RewriteIdentity)) parts.Add(f.Category == Leftovers.TimeZoneCategory ? "change the time zone of all commits to UTC" : f.Value.Contains('@') ? "change the author e-mail in all commits" : "change the author name in all commits");
         if (a.HasFlag(FixActions.StripPhotoGps)) parts.Add("remove the location / camera data from the photo (the picture itself is unchanged)");
         if (a.HasFlag(FixActions.StripPhotoGpsInHistory)) parts.Add("strip it from every old version in git history");
         if (a.HasFlag(FixActions.CleanRemoteUrl)) parts.Add("remove the password from the remote URL");

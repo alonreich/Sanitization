@@ -89,6 +89,7 @@ public sealed partial class Scanner(RuleSet rules)
         var scanner = await CreateAsync(project, id, terms, ignored, context ?? ScanContext.Ephemeral(), ct);
         await scanner.RunAsync(progress, ct);
         await scanner.PostPassAsync(ignored, ct);
+        if (project.IsGit) await scanner.ScanGitHubLeftoversAsync(ct);
         foreach (var f in scanner._findings.Values.Where(f => f.Category == RuleSet.LocalFolderCategory
                      && (!f.InWorkingTree || f.FileState is FileState.Ignored or FileState.Untracked)))
             lock (f) f.Severity = Severity.Low;
@@ -155,7 +156,7 @@ public sealed partial class Scanner(RuleSet rules)
     internal static List<Finding> Condense(ProjectInfo p, List<Finding> findings)
     {
         var result = new List<Finding>();
-        foreach (var g in findings.GroupBy(f => (f.Kind, f.Severity, f.Category, f.RelativePath)))
+        foreach (var g in findings.GroupBy(f => (f.Kind, f.Severity, f.Category, f.RelativePath, f.Origin)))
         {
             if (g.Key.Kind != FindingKind.TextValue || g.Key.Severity != Severity.Low || g.Key.RelativePath.Length == 0 || g.Count() < CondenseThreshold)
             {
@@ -169,7 +170,7 @@ public sealed partial class Scanner(RuleSet rules)
             {
                 ProjectPath = p.Path, Kind = FindingKind.WholeFile, Severity = Severity.Low, Category = $"{g.Key.Category} × {items.Count}",
                 Why = "Too many to list one by one (probably generated or sample data). Open the file and check it.",
-                Value = sample + (items.Count > 6 ? ", …" : ""), RelativePath = g.Key.RelativePath, Inspectable = false,
+                Value = sample + (items.Count > 6 ? ", …" : ""), RelativePath = g.Key.RelativePath, Inspectable = false, Origin = g.Key.Origin,
                 FileState = first.FileState, InWorkingTree = items.Any(i => i.InWorkingTree), InLocalHistory = items.Any(i => i.InLocalHistory),
                 OnRemote = items.Any(i => i.OnRemote), HistoryVersions = items.Max(i => i.HistoryVersions),
             };
@@ -318,6 +319,7 @@ public sealed partial class Scanner(RuleSet rules)
         catch { return; }
 
         if (IsOwnMapFile(rel)) return;
+        CheckLeftoverPath(rel, state, inTree: true, false, false);
         if (Patterns.SensitiveFileName().IsMatch(rel))
         {
             AddWholeFile(rel, state, "Key, password or dump file", Severity.Critical,
@@ -384,6 +386,7 @@ public sealed partial class Scanner(RuleSet rules)
         if (!bundle && state == FileState.Ignored && NameList.LongestList(text, ext) >= NameList.Threshold)
             AddWholeFile(rel, state, "Long list of names in a private file", Severity.Medium, NameList.Why, inTree: true);
         if (!bundle) CheckInfrastructureDump(text, rel, state, inTree: true, isLocal: false, isRemote: false);
+        if (!bundle) CheckLeftoverText(text, rel, state, inTree: true, false, false);
         foreach (var hit in rules.ScanText(text, rel))
         {
             var f = GetOrAddText(hit, rel);
@@ -554,7 +557,8 @@ public sealed partial class Scanner(RuleSet rules)
 
     private Finding AddWholeFile(string rel, FileState state, string category, Severity sev, string why, bool inTree, bool inspectable = true, bool photo = false)
     {
-        var key = $"{(int)FindingKind.WholeFile}|{rel}|{rel}";
+        var key = WholeFileKey(rel);
+        if (category != Leftovers.ScreenshotCategory && _findings.TryGetValue(key, out var seen) && seen.Category == Leftovers.ScreenshotCategory) _findings.TryRemove(key, out _);
         var f = _findings.GetOrAdd(key, _ => new Finding
         {
             ProjectPath = _p.Path, Kind = FindingKind.WholeFile, Severity = sev, Category = category, Why = why, Value = rel,
@@ -586,22 +590,27 @@ public sealed partial class Scanner(RuleSet rules)
         }
     }
 
-    private async Task ScanCommitsAsync(CancellationToken ct, string[]? only = null)
+    private async Task ScanCommitsAsync(CancellationToken ct, string[]? only = null, bool zones = false)
     {
         var local = new HashSet<string>(SplitLines(await Git.TryOutAsync(_p.Path, ct, "rev-list", "--exclude=refs/remotes/*", "--all")), StringComparer.Ordinal);
         var remote = new HashSet<string>(SplitLines(await Git.TryOutAsync(_p.Path, ct, "rev-list", "--remotes")), StringComparer.Ordinal);
         var range = only ?? ["--all"];
-        var log = await Git.TryOutAsync(_p.Path, ct, ["log", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x1e", .. range]);
+        var log = await Git.TryOutAsync(_p.Path, ct, ["log", "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%aI%x00%cI%x00%B%x1e", .. range]);
         foreach (var rec in log.Split('\x1e'))
         {
             var parts = rec.Trim('\n', '\r').Split('\0');
-            if (parts.Length < 6) continue;
+            if (parts.Length < 8) continue;
             var sha = parts[0];
             var isLocal = local.Contains(sha);
             var isRemote = remote.Contains(sha);
             AddIdentity(parts[1], parts[2], sha[..10], isLocal, isRemote);
             AddIdentity(parts[3], parts[4], sha[..10], isLocal, isRemote);
-            foreach (var hit in rules.ScanText($"{parts[1]}\n{parts[3]}\n{parts[5]}", ""))
+            if (only is null || zones)
+            {
+                AddTimeZone(parts[5], sha[..10], isLocal, isRemote);
+                AddTimeZone(parts[6], sha[..10], isLocal, isRemote);
+            }
+            foreach (var hit in rules.ScanText($"{parts[1]}\n{parts[3]}\n{parts[7]}", ""))
             {
                 var f = GetOrAddText(hit, "");
                 lock (f) { f.InLocalHistory |= isLocal; f.OnRemote |= isRemote; f.CommitMessages.Add(sha[..10]); f.Snippet ??= "commit message"; }
@@ -673,6 +682,7 @@ public sealed partial class Scanner(RuleSet rules)
             var isLocal = local.ContainsKey(sha);
             var isRemote = remote.ContainsKey(sha);
             var preferred = names.FirstOrDefault(n => File.Exists(Path.Combine(_p.Path, n.Replace('/', '\\')))) ?? names[0];
+            foreach (var n in names) CheckLeftoverPath(n, FileState.None, inTree: false, isLocal, isRemote);
             foreach (var n in names.Where(n => Patterns.LogOrTestResult().IsMatch(n)))
                 MarkHistory(AddWholeFile(n, FileState.None, "Log / test-result file committed to git", Severity.Medium, LogWhy, inTree: false), isLocal, isRemote);
             if (names.Any(n => ImageText.Extensions.Contains(Path.GetExtension(n))))
@@ -680,6 +690,7 @@ public sealed partial class Scanner(RuleSet rules)
                 var picture = LfsObject(data) ?? data;
                 if (ImageText.LooksLikeImage(picture) && await ImageText.ReadAsync(picture, ct) is { } seen)
                     foreach (var n in names) AddPictureText(seen, n, FileState.None, inTree: false, isLocal, isRemote);
+                foreach (var n in names) CheckScreenshot(picture, n, FileState.None, inTree: false, isLocal, isRemote);
                 if (!ReferenceEquals(picture, data) || ImageText.LooksLikeImage(data))
                 {
                     if (PhotoLocation.IsJpeg(picture) && PhotoLocation.HasGps(picture))
@@ -690,6 +701,7 @@ public sealed partial class Scanner(RuleSet rules)
             }
             var (text, _) = TextCodec.Decode(data);
             if (text is not null && !Heuristics.IsGeneratedBundle(preferred, text)) CheckInfrastructureDump(text, preferred, FileState.None, inTree: false, isLocal, isRemote);
+            if (text is not null) foreach (var n in names) CheckLeftoverText(text, n, FileState.None, inTree: false, isLocal, isRemote);
             if (text is null)
             {
                 if (names.Any(OfficeText.IsOffice))

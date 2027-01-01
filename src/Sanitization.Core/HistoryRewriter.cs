@@ -6,9 +6,9 @@ namespace Sanitization.Core;
 public static class HistoryRewriter
 {
     public sealed record Plan(IReadOnlyDictionary<string, string> Replacements, IReadOnlySet<string> DropPaths, IReadOnlyDictionary<string, string> EmailMap,
-        bool StripPhotoGps = false, IReadOnlyDictionary<string, string>? NameMap = null)
+        bool StripPhotoGps = false, IReadOnlyDictionary<string, string>? NameMap = null, bool UtcDates = false)
     {
-        public bool IsEmpty => Replacements.Count == 0 && DropPaths.Count == 0 && EmailMap.Count == 0 && !StripPhotoGps && (NameMap is null || NameMap.Count == 0);
+        public bool IsEmpty => Replacements.Count == 0 && DropPaths.Count == 0 && EmailMap.Count == 0 && !StripPhotoGps && !UtcDates && (NameMap is null || NameMap.Count == 0);
     }
 
     public static async Task RewriteAsync(string repo, Plan plan, IProgress<string>? progress, CancellationToken ct)
@@ -152,7 +152,7 @@ public static class HistoryRewriter
             else if (StartsWith(line, "reset ")) state = "reset";
             else if (state is "commit" or "tag" && (StartsWith(line, "author ") || StartsWith(line, "committer ") || StartsWith(line, "tagger ")))
             {
-                line = RewriteIdentity(line, emails, replacer, names);
+                line = RewriteIdentity(line, emails, replacer, names, plan.UtcDates);
             }
             else if (state == "commit" && plan.DropPaths.Count > 0 && (StartsWith(line, "M ") || StartsWith(line, "D ")))
             {
@@ -171,7 +171,7 @@ public static class HistoryRewriter
         return true;
     }
 
-    internal static byte[] RewriteIdentity(byte[] line, Dictionary<string, string> emails, Replacer replacer, Dictionary<string, string>? names = null)
+    internal static byte[] RewriteIdentity(byte[] line, Dictionary<string, string> emails, Replacer replacer, Dictionary<string, string>? names = null, bool utc = false)
     {
         var s = Encoding.UTF8.GetString(line);
         var sp = s.IndexOf(' ');
@@ -182,6 +182,7 @@ public static class HistoryRewriter
         var name = s[(sp + 1)..lt];
         var email = s[(lt + 2)..gt];
         var rest = s[(gt + 1)..];
+        if (utc && rest.Length > 6 && rest[^5] is '+' or '-') rest = rest[..^5] + "+0000";
         if (emails.TryGetValue(email, out var newEmail)) email = newEmail;
         if (names is not null && names.TryGetValue(name.Trim(), out var newName)) name = newName;
         name = replacer.Text(name);
