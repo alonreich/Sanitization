@@ -140,7 +140,6 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
                 await MustAsync(ct, "api", "-X", "PATCH", $"repos/{old.FullName}", "-f", "name=" + repo.Name);
                 throw new InvalidOperationException("the clean copy could not take the name, so the old one got it back: " + swapped.StdErr.Trim());
             }
-            if (plan.IsPublic) await MustAsync(ct, "api", "-X", "PATCH", $"repos/{old.FullName}", "-F", "private=true");
             _log.Add($"{repo.FullName} is now the clean copy");
             await Git.RunAsync(p.Path, ct, "fetch", "--prune", "origin");
             return new RenewResult(true, old.FullName, _log);
@@ -154,6 +153,31 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
         {
             try { Directory.Delete(temp, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
+    }
+
+    public async Task<(bool Ok, string Message)> DeleteOldAsync(ProjectInfo p, CancellationToken ct)
+    {
+        if (p.GitHub is not { } repo) return (false, "not a GitHub repository");
+        var old = new GitHubRepoRef(repo.Owner, repo.Name + OldSuffix);
+        try
+        {
+            using var was = await JsonAsync($"repos/{old.FullName}", ct);
+            using var now = await JsonAsync($"repos/{repo.FullName}", ct);
+            if (Text(was.RootElement, "name") != old.Name) return (false, $"{old.FullName} does not exist");
+            if (Text(now.RootElement, "name") != repo.Name) return (false, $"{repo.FullName} does not exist: nothing deleted");
+            var branch = Text(now.RootElement, "default_branch");
+            var tips = await TipsAsync(p.Path, repo, ct);
+            foreach (var (name, sha) in (await TipsAsync(p.Path, old, ct)).Where(t => t.Key.StartsWith("refs/tags/", StringComparison.Ordinal)))
+                if (!tips.TryGetValue(name, out var got) || got != sha) return (false, $"{name} is missing in {repo.FullName}: nothing deleted");
+            if (!tips.TryGetValue("refs/heads/" + branch, out var tip) || !(await LocalTipsAsync(p.Path, ct)).ContainsValue(tip)) return (false, $"{branch} differs from this PC: nothing deleted");
+            var copied = (await ReleasesAsync(repo, ct)).Select(r => r.Tag).ToHashSet(StringComparer.Ordinal);
+            if ((await ReleasesAsync(old, ct)).FirstOrDefault(r => !copied.Contains(r.Tag)) is { } missing) return (false, $"release {missing.Tag} is missing in {repo.FullName}: nothing deleted");
+            var r = await _gh(["repo", "delete", old.FullName, "--yes"], ct);
+            return r.Ok ? (true, $"deleted {old.FullName}") : (false, r.StdErr.Contains("delete_repo", StringComparison.Ordinal)
+                ? "GitHub needs your permission first: run  gh auth refresh -h github.com -s delete_repo"
+                : r.StdErr.Trim());
+        }
+        catch (InvalidOperationException e) { return (false, e.Message); }
     }
 
     private async Task VerifyAsync(ProjectInfo p, GitHubRepoRef repo, GitHubRepoRef fresh, string branch, List<Release> releases, CancellationToken ct)

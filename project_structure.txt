@@ -28,7 +28,7 @@ QUICK START FOR AN AGENT
   Fix:                 ai-sanitize fix <folder> --id <id>[,<id>] [--history] [--replace <id>=<value>]
                        ai-sanitize fix <folder> --project <name> --all [--low] [--history]
   Push:                ai-sanitize push <folder> --project <name> --yes [--no-lease]
-  Other:               ai-sanitize tools | private list|add|remove | ignore --id | unignore | ignored | recreate-guide | renew-repo --project <name> [--yes] | help
+  Other:               ai-sanitize tools | private list|add|remove | ignore --id | unignore | ignored | recreate-guide | renew-repo --project <name> [--yes] [--delete-old] | help
   Isolate settings:    set SANITIZATION_SETTINGS_DIR=<temp dir>  (GUI and CLI; never touch the owner's real settings in tests)
   GUI test launch:     sanitize.exe --scan "<folder>"  (+ SANITIZATION_SETTINGS_DIR for a separate instance)
 
@@ -177,7 +177,8 @@ LAYOUT
                          is deleted after, scanned by an inner Scanner; rows have Finding.Origin = github-old-commits, no auto-fix.
                          Tests inject ScanContext.LeftoverSource, never the network. Limit: LeftoverTimeout (3 min).
     RepoRenewer.cs       ai-sanitize renew-repo: copy the default branch, tags, LFS and releases to NAME-clean-copy, verify, swap names; the old repo
-                         ends as NAME-old-to-delete (private). Never deletes. Refuses when something cannot be copied. Tests use a fake gh.
+                         ends as NAME-old-to-delete. Visibility never changes. --delete-old deletes that copy after a check that the clean one has
+                         the branch, tags and releases (gh needs the delete_repo scope). Refuses when something cannot be copied. Tests use a fake gh.
     HistoryRewriter.cs   refs that point at trees (tool snapshots) are rebuilt first in a private GIT_INDEX_FILE
                          (RewriteTreeRefsAsync), then git fast-export (refs except refs/remotes/* and refs/stash; signed tags/commits stripped) ->
                          in-memory filter (blob replacement, message replacement, identity rewrite, dropped paths) ->

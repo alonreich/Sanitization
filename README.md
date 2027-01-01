@@ -37,7 +37,7 @@ in **My private info**.
 🕘 every old commit, branch and tag · ✉️ commit messages & author e-mails · 🌍 what GitHub still has.
 
 Finds old commits GitHub still shows after a force-push, and what is inside them (needs `gh auth login`).
-`ai-sanitize renew-repo` then removes them: it swaps the repo for a clean copy and keeps the old one, private, until you delete it.
+`ai-sanitize renew-repo` then removes them: it swaps the repo for a clean copy and keeps the old one until you delete it (`--delete-old` does that too).
 Never says "clean" when GitHub has commits this PC never downloaded: it asks GitHub (read-only) and tells you to
 `git fetch` first.
 

@@ -22,8 +22,9 @@ public static class CliApp
           ai-sanitize ignored                               ai-sanitize tools
           ai-sanitize private list | add VALUE [REPLACEMENT] | remove VALUE
           ai-sanitize recreate-guide [FOLDER] --project NAME
-          ai-sanitize renew-repo [FOLDER] --project NAME [--yes]   removes old commits from GitHub: makes a clean copy of the repo, checks it and
-                                                                   swaps the names. Deletes nothing; without --yes it only shows the plan
+          ai-sanitize renew-repo [FOLDER] --project NAME [--yes] [--delete-old]   removes old commits from GitHub: makes a clean copy of the repo, checks it and
+                                                                   swaps the names; without --yes it only shows the plan. --delete-old
+                                                                   (with --yes) deletes the old copy for good; also works later
           ai-sanitize help
 
         FOLDER defaults to the folder last chosen in the GUI. NAME = project folder name (case-insensitive).
@@ -52,7 +53,7 @@ public static class CliApp
         public List<string> Ids = [];
         public Dictionary<string, string> Replace = new(StringComparer.OrdinalIgnoreCase);
         public List<string> Positional = [];
-        public bool Low, Json, All, History, Yes, NoLease;
+        public bool Low, Json, All, History, Yes, NoLease, DeleteOld;
         public CheckScope Scope;
         public string? Since;
         public string? Path, Value;
@@ -115,6 +116,7 @@ public static class CliApp
                 case "--history": a.History = true; break;
                 case "--yes": a.Yes = true; break;
                 case "--no-lease": a.NoLease = true; break;
+                case "--delete-old": a.DeleteOld = true; break;
                 case "--path": a.Path = Next(); break;
                 case "--value": a.Value = Next(); break;
                 default:
@@ -394,6 +396,8 @@ public static class CliApp
         var result = await OneProjectAsync(a, SettingsStore.Load(), ct);
         var p = result.Project;
         var renewer = new RepoRenewer();
+        if (a.Yes && a.DeleteOld && p.GitHub is { } g && (await GitHubService.GetRepoAsync(new GitHubRepoRef(g.Owner, g.Name + RepoRenewer.OldSuffix), ct)).Exists)
+            return await DeleteOldAsync(renewer, p, o, ct);
         var plan = await renewer.PlanAsync(p, ct);
         foreach (var f in result.Findings.Where(f => f.OnRemote && f.Origin.Length == 0 && f.Severity != Severity.Low))
             o.WriteLine($"  STILL-IN-HISTORY {Esc(f.Category)} | value={Esc(f.Value)} | at={Esc(f.RelativePath)} (it would be copied too; clean it first if it is private)");
@@ -407,8 +411,15 @@ public static class CliApp
         }
         var r = await renewer.RunAsync(p, ct);
         foreach (var l in r.Log) o.WriteLine("  " + Esc(l));
-        o.WriteLine($"RESULT {Esc(p.Name)} | renewed={(r.Ok ? "yes" : "no")}" + (r.Ok ? $" | old_repo={r.OldRepo} (private; delete it at https://github.com/{r.OldRepo}/settings)" : ""));
-        return r.Ok ? 0 : 1;
+        o.WriteLine($"RESULT {Esc(p.Name)} | renewed={(r.Ok ? "yes" : "no")}" + (r.Ok ? $" | old_repo={r.OldRepo} (delete it at https://github.com/{r.OldRepo}/settings)" : ""));
+        return !r.Ok ? 1 : a.DeleteOld ? await DeleteOldAsync(renewer, p, o, ct) : 0;
+    }
+
+    private static async Task<int> DeleteOldAsync(RepoRenewer renewer, ProjectInfo p, TextWriter o, CancellationToken ct)
+    {
+        var (ok, message) = await renewer.DeleteOldAsync(p, ct);
+        o.WriteLine($"RESULT {Esc(p.Name)} | old_copy_deleted={(ok ? "yes" : "no")} | {Esc(message)}");
+        return ok ? 0 : 1;
     }
 
     private static async Task<int> ToolsAsync(TextWriter o, CancellationToken ct)

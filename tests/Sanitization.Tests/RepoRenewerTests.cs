@@ -53,6 +53,7 @@ public sealed class RepoRenewerTests : IDisposable
         static Task<ProcessResult> No() => Task.FromResult(new ProcessResult(1, "", "Not Found"));
         if (_failOn.Length > 0 && line.Contains(_failOn)) return No();
         if (line.StartsWith("repo create ")) { Create(args[2], args[3][2..]); return Ok(); }
+        if (line.StartsWith("repo delete ")) { _hub.Remove(args[2], out var gone); gone.Bare.Dispose(); return Ok(); }
         if (line.StartsWith("release download ")) { File.WriteAllText(Path.Combine(args[^1], "app.zip"), "abc"); return Ok(); }
         if (line.StartsWith("release create "))
         {
@@ -68,7 +69,6 @@ public sealed class RepoRenewerTests : IDisposable
             var key = args[3]["repos/".Length..];
             if (!_hub.TryGetValue(key, out var found)) return No();
             if (args[^1].StartsWith("name=")) { _hub.Remove(key); found.Info["name"] = args[^1][5..]; _hub["o/" + args[^1][5..]] = found; }
-            if (args[^1] == "private=true") found.Info["visibility"] = "private";
             return Ok();
         }
         var parts = args[1].Split('?')[0].Split('/');
@@ -87,7 +87,7 @@ public sealed class RepoRenewerTests : IDisposable
     [Theory]
     [InlineData("private")]
     [InlineData("public")]
-    public async Task The_clean_copy_takes_the_name_and_the_old_one_is_kept_private(string visibility)
+    public async Task The_clean_copy_takes_the_name_and_no_visibility_changes(string visibility)
     {
         _hub["o/app"].Info["visibility"] = visibility;
         var oldBare = _hub["o/app"].Bare;
@@ -97,7 +97,7 @@ public sealed class RepoRenewerTests : IDisposable
         Assert.Equal(2, _hub.Count);
         Assert.NotSame(oldBare, _hub["o/app"].Bare);
         Assert.Equal(visibility, _hub["o/app"].Info["visibility"]!.ToString());
-        Assert.Equal("private", _hub[r.OldRepo].Info["visibility"]!.ToString());
+        Assert.Equal(visibility, _hub[r.OldRepo].Info["visibility"]!.ToString());
         Assert.Equal(_repo.Git("rev-parse", "HEAD"), _hub["o/app"].Bare.Git("rev-parse", "main"));
         Assert.Single(_hub["o/app"].Releases);
         Assert.DoesNotContain(_calls, c => c.Contains("delete", StringComparison.Ordinal) && !c.Contains(RepoRenewer.OldSuffix));
@@ -114,6 +114,21 @@ public sealed class RepoRenewerTests : IDisposable
         Assert.False(r.Ok);
         Assert.Contains(r.Log, l => l.Contains(word));
         Assert.Single(_hub);
+    }
+
+    [Fact]
+    public async Task The_old_copy_is_deleted_only_when_the_clean_one_has_everything()
+    {
+        Assert.False((await Renewer().DeleteOldAsync(_project, CancellationToken.None)).Ok);
+        Assert.True((await Renewer().RunAsync(_project, CancellationToken.None)).Ok);
+        var releases = _hub["o/app"].Releases;
+        var kept = releases[0]!.DeepClone();
+        releases.Clear();
+        Assert.False((await Renewer().DeleteOldAsync(_project, CancellationToken.None)).Ok);
+        Assert.Equal(2, _hub.Count);
+        releases.Add(kept);
+        Assert.True((await Renewer().DeleteOldAsync(_project, CancellationToken.None)).Ok);
+        Assert.Equal("o/app", Assert.Single(_hub).Key);
     }
 
     [Fact]
