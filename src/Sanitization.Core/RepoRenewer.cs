@@ -92,7 +92,10 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
                 if (Directory.GetFiles(folder).Length != releases[i].Assets.Count) throw new InvalidOperationException($"not every file of release {releases[i].Tag} was downloaded");
             }
             var rules = new List<string>();
-            foreach (var id in await LinesAsync($"repos/{repo.FullName}/rulesets", ".[].id", ct))
+            var listed = await _gh(["api", $"repos/{repo.FullName}/rulesets", "--jq", ".[].id"], ct);
+            var notInPlan = !plan.IsPublic && listed.StdErr.Contains("Upgrade to GitHub", StringComparison.Ordinal);
+            if (!listed.Ok && !notInPlan) throw new InvalidOperationException("GitHub did not list the rulesets: " + listed.StdErr.Trim());
+            foreach (var id in listed.Ok ? listed.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : [])
             {
                 var file = Path.Combine(temp, $"ruleset-{id}.json");
                 await File.WriteAllTextAsync(file, await MustAsync(ct, "api", $"repos/{repo.FullName}/rulesets/{id}", "--jq", "{name,target,enforcement,conditions,rules,bypass_actors}"), ct);

@@ -76,6 +76,8 @@ public sealed class RepoRenewerTests : IDisposable
         if (parts.Length == 3) return Ok(args.Length > 2 ? hub.Info["name"]!.ToString() : hub.Info.ToJsonString());
         if (args[1].Contains("/releases/latest")) return Ok("v1\n");
         if (parts[3] == "releases") return Ok(hub.Releases.ToJsonString());
+        if (parts[3] == "rulesets" && hub.Info["visibility"]!.ToString() == "private")
+            return Task.FromResult(new ProcessResult(1, "", "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"));
         if (parts[3] == "issues" && hub.Info["open"] is { } n) return Ok(n + "\n");
         return parts[3] == "vulnerability-alerts" ? No() : Ok();
     }
