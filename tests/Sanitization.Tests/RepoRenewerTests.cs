@@ -139,7 +139,7 @@ public sealed class RepoRenewerTests : IDisposable
         _hub["o/app" + RepoRenewer.NewSuffix].Info["visibility"] = "public";
         Assert.False((await Renewer().PlanAsync(_project, CancellationToken.None)).Ready);
         _hub["o/app" + RepoRenewer.NewSuffix].Info["visibility"] = "private";
-        _repo.Git("push", "-q", _hub["o/app" + RepoRenewer.NewSuffix].Bare.Path, "main");
+        _repo.Git("push", "-q", _hub["o/app" + RepoRenewer.NewSuffix].Bare.Path, "main", "main:refs/heads/dependabot/nuget/x");
         Assert.True((await Renewer().PlanAsync(_project, CancellationToken.None)).Ready);
         _repo.Git("push", "-q", _hub["o/app" + RepoRenewer.NewSuffix].Bare.Path, "main:refs/heads/other");
         Assert.False((await Renewer().PlanAsync(_project, CancellationToken.None)).Ready);

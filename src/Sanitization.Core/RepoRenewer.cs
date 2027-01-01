@@ -209,7 +209,7 @@ public sealed class RepoRenewer(Func<string[], CancellationToken, Task<ProcessRe
         using var info = await JsonAsync($"repos/{copy.FullName}", ct);
         if (Text(info.RootElement, "visibility") == "public" != isPublic || (await ReleasesAsync(copy, ct)).Count > 0) return false;
         var tips = await TipsAsync(path, repo, ct);
-        return (await TipsAsync(path, copy, ct)).All(t => tips.TryGetValue(t.Key, out var sha) && sha == t.Value);
+        return (await TipsAsync(path, copy, ct)).All(t => t.Key.StartsWith("refs/heads/dependabot/", StringComparison.Ordinal) || tips.TryGetValue(t.Key, out var sha) && sha == t.Value);
     }
 
     private static async Task<Dictionary<string, string>> MovedTagsAsync(string path, Dictionary<string, string> remote, string branch, CancellationToken ct)
