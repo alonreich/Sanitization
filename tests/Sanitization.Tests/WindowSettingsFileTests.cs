@@ -31,4 +31,15 @@ public sealed class WindowSettingsFileTests
         Assert.Contains("`developer_tools/test-window.json`", shared);
         Assert.Contains("commit it with your work, never revert it", shared);
     }
+
+    [Fact]
+    public void The_GitHub_leak_check_is_never_green_without_checking()
+    {
+        var workflow = File.ReadAllText(Path.Combine(Root(), "docs", "ci", "leak-check.yml"));
+        Assert.DoesNotContain("exit 0", workflow);
+        Assert.Contains("/Sanitization.git", workflow);
+        Assert.Contains("src/Sanitization.Cli/Sanitization.Cli.csproj", workflow);
+        Assert.True(File.Exists(Path.Combine(Root(), "src", "Sanitization.Cli", "Sanitization.Cli.csproj")));
+        Assert.Contains("value=(hidden)", workflow);
+    }
 }

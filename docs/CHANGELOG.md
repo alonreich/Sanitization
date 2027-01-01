@@ -13,6 +13,7 @@
 - The release tool now names the GitHub checks each project must pass, and waits for them. Before, a check that had not started yet could be missed.
 - New: `Run_Tests.cmd github` waits for the GitHub checks after a push and says in plain lines what failed. AI agents now do this before they call a task finished.
 - Changing only texts no longer starts the long tests on GitHub.
+- Fixed: the leak check on GitHub was green without checking anything. It now really checks every push, and turns red when it cannot.
 - Fixed: a release that fails no longer erases work you saved while it was running.
 - Fixed: a release counts as sent when it did arrive on GitHub, even if the connection broke at the end.
 - Builds start the shared test and leak tools only when no other account on the PC can change them.
@@ -47,6 +48,7 @@
 - Logs and test reports (TRX, `.log`) that name your PC, user or folders are one row per project instead of three
   rows per file, and the fix deletes them (they are rebuilt next run) instead of moving them to the vault.
 ### Technical
+- `leak-check.yml` builds `ai-sanitize` from the newest Sanitization source instead of downloading a release, fails when it cannot be built, hides found values in the log and runs once per commit (a newer push no longer cancels it). The GitHub repository is renamed from `Sanitize` to `Sanitization`.
 - GitHub: a push that changes only `*.md`, `docs/**/*.md` or `developer_tools/test-window.json` no longer starts the tests (`paths-ignore`). `release.requiredChecks` in `build/app.json` names the checks a release needs; after such a push the shared `build/RepoBuild` uses the checks of the last code change. `Run_Tests.cmd github` waits for the checks after a push (`AGENTS.md` step 9).
 - test-gate: `GameWatch` finds games by process name, by game folder with a visible window, and by `%LOCALAPPDATA%\TestGate\games.txt`; checks take `"windows": { what, only, skip }` in `build/app.json`, run as separate last parts, and are killed and left out when a game starts; `not-run.json`, exit 6, `test-gate left`, `status` shows leftovers. A `FOCUS` line names a test program that took the foreground.
 - test-gate: `History` (`history.json` per project: seconds and count of each check) drives percent and time left; job affinity is limited during a game; `OutputParser` reads Microsoft.Testing.Platform summaries, `ok`/`FAIL` lines and per-file totals; the host no longer inherits the caller's output handles, so the failure strip does not keep a pipe open; a finished host no longer writes into the next run's log.
